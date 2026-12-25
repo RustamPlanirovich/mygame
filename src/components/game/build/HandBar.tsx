@@ -8,6 +8,7 @@
 import { X } from 'lucide-react';
 import { useGameStore, calculateCost, calculateCreditCost } from '../../../features/gameStore';
 import { dropBuilding } from '../../../features/placement';
+import { useUiStore } from '../../../features/uiStore';
 import { getBuildingEmoji } from '../../../core/constants/buildingEmoji';
 import type { Building } from '../../../core/gameTypes';
 import { depositLabel } from '../../../core/i18n/label';
@@ -31,7 +32,12 @@ export function HandBar({ building }: { building: Building }) {
   );
   const lack = shortageNote(shortage, (r) => resources[r]?.production ?? D(0));
   const deposit = requiredDepositForBuilding(building.id);
-  const [touch, click] = deposit
+  // Пришли по «вне энергосети: поставить генератор» — ставить надо не где угодно, а у этого здания (bigplan 77).
+  const beside = useUiStore((s) => (building.powerGridRadius ? s.mapHint?.beside : undefined));
+  const near = `рядом с «${beside}» — не дальше ${building.powerGridRadius} кл.`;
+  const [touch, click] = beside
+    ? [`Коснитесь клетки ${near}`, `Нажмите клетку ${near}`]
+    : deposit
     ? [`Коснитесь жилы «${depositLabel(deposit)}»`, `Нажмите жилу «${depositLabel(deposit)}» на карте`]
     : ['Коснитесь клетки', 'Нажмите клетку на карте'];
 

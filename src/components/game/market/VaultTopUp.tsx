@@ -12,7 +12,7 @@ import { transferRefusal } from '../../../core/systems/moneyTransfer';
 import { formatAmount } from '../../../features/marketEscrow';
 import { useMarketStore } from '../../../features/marketStore';
 import { moneyFacts } from '../../../features/moneyTransfer';
-import { floorToDepositable } from '../../../features/vaultBridge';
+import { ceilToDepositable } from '../../../features/vaultBridge';
 import { depositGoodsRefusal } from '../../../features/vaultGoods';
 import { useSaveSession } from '../../../features/saveRevision';
 import { ActionButton } from '../../ui';
@@ -42,7 +42,7 @@ export function VaultTopUp({ resource, shortfall }: { resource: TradeResourceTyp
 
   const run = async () => {
     setFailure(null);
-    const result = await depositToVault(resource, floorToDepositable(shortfall));
+    const result = await depositToVault(resource, ceilToDepositable(shortfall));
     if (!result.ok) setFailure(result.message ?? 'Сейф не принял.');
   };
 

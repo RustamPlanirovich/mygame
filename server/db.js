@@ -217,6 +217,17 @@ async function createSchema(pool) {
   `);
 
   /*
+   * file_run — партия открыта из файла другой игры: взнос в сейф закрыт до престижа (file-run.js).
+   * run_key — какой это забег: сменился — прежняя станция откладывается в историю (save-history.js, bigplan 77).
+   */
+  await pool.query(`
+    ALTER TABLE game_save ADD COLUMN IF NOT EXISTS file_run JSONB;
+  `);
+  await pool.query(`
+    ALTER TABLE game_save ADD COLUMN IF NOT EXISTS run_key TEXT;
+  `);
+
+  /*
    * ПРЕЖНИЕ ВЕРСИИ СОХРАНЕНИЙ (аудит 12.2026, п. 121). game_save перезаписывается на месте, и
    * до этой таблицы любая потеря прогресса была необратимой. Снимки кладёт и прореживает
    * server/save-history.js: в той же транзакции, что и перезапись, не чаще раза в час.
@@ -235,6 +246,13 @@ async function createSchema(pool) {
   `);
   await pool.query(`
     ALTER TABLE game_save_history ADD COLUMN IF NOT EXISTS vault_seq INTEGER;
+  `);
+  await pool.query(`
+    ALTER TABLE game_save_history ADD COLUMN IF NOT EXISTS file_run JSONB;
+  `);
+  // Что именно открывали, когда отложили эту версию: «перед открытием копии „До вклада“» (bigplan 77).
+  await pool.query(`
+    ALTER TABLE game_save_history ADD COLUMN IF NOT EXISTS detail TEXT;
   `);
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_game_save_history_save ON game_save_history(save_id, id DESC);

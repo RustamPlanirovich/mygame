@@ -19,10 +19,16 @@ export interface SpotDeal {
   note: string | null;
 }
 
-/** Штуки в кнопке и подписи: «100», «1 000», «43.3» — «100.0 руды» читалось бы дробью. */
+/**
+ * Штуки в кнопке и подписи: «100», «39 499», «43.3» — «100.0 руды» читалось бы дробью.
+ *
+ * Запись выбирает величина, а не дробная часть (bigplan 77): запас у предела склада дрожит между 39 499,8 и 39 500, и
+ * кнопка несколько раз в секунду меняла «39.50K» на «39 500». Вниз — чтобы не обещать единицу, которой ещё нет.
+ */
 export function pieces(amount: Decimal): string {
+  if (amount.gte(1e6)) return formatNumber(amount);
   const whole = amount.floor();
-  return amount.lt(1e6) && amount.sub(whole).lt(0.005) ? whole.toNumber().toLocaleString('ru-RU') : formatNumber(amount);
+  return amount.gte(100) || amount.sub(whole).lt(0.005) ? whole.toNumber().toLocaleString('ru-RU') : formatNumber(amount);
 }
 
 const ASK_AMOUNT = 'Укажите количество.';

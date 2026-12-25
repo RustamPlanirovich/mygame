@@ -88,6 +88,21 @@ export function ascensionStatus(
   return { prestiges, quantumPoints, megastructures: built, met: prestiges.met && quantumPoints.met && built.met };
 }
 
+/** Ascension Points за вознесение: порядок суммы QP × номер вознесения × артефакты; хотя бы один. */
+export const ascensionGain = (quantumPoints: number, ascensionCount: number, artifacts: number): number =>
+  Math.floor(Math.max(1, Math.floor(Math.log10(quantumPoints))) * (ascensionCount + 1) * artifacts);
+
+/**
+ * При скольких QP прибавка вырастет и какой станет (bigplan 77). На «сейчас или подождать» вкладка не отвечала:
+ * шестое очко первого круга приходит только при миллионе, а сказано это было в одной справке.
+ */
+export function nextAscensionGain(quantumPoints: number, ascensionCount: number, artifacts: number): { at: number; gain: number } {
+  const now = ascensionGain(quantumPoints, ascensionCount, artifacts);
+  let at = 10 ** (Math.max(1, Math.floor(Math.log10(Math.max(1, quantumPoints)))) + 1);
+  while (ascensionGain(at, ascensionCount, artifacts) <= now) at *= 10;
+  return { at, gain: ascensionGain(at, ascensionCount, artifacts) };
+}
+
 export interface AscensionUpgrade {
   id: AscensionUpgradeId;
   name: string;
@@ -166,7 +181,7 @@ export const ascensionMultipliersFor = (count: number): AscensionMultipliers => 
 /** Что открывает каждое вознесение и где это искать. Порядок — порядок открытия. */
 export const ASCENSION_UNLOCKS: readonly { id: keyof AscensionUnlocks; count: number; label: string; where: string }[] = [
   { id: 'infiniteResearch', count: 1, label: 'повторяемые исследования', where: 'раздел «Исследования»' },
-  { id: 'buildingEvolution', count: 2, label: 'эволюция зданий', where: 'карточка здания максимального уровня' },
+  { id: 'buildingEvolution', count: 2, label: 'эволюция зданий', where: 'карточка здания, начиная с двадцатого уровня' },
   { id: 'proceduralGalaxies', count: 3, label: 'процедурные галактики', where: 'раздел «Галактики»' },
 ];
 

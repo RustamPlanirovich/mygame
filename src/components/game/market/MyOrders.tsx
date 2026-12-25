@@ -10,6 +10,8 @@ import { vaultResourceName } from './resourceLabels';
 import { shortDateTime } from './shortDate';
 
 const ACTIVE = ['open', 'partial'];
+/** Заявку исполняет другой игрок: без опроса «исполнено 0 из 100» стояло, пока вкладку не откроют заново. */
+const REFRESH_MS = 15_000;
 
 const STATUS: Readonly<Record<string, { text: string; color: string }>> = {
   filled: { text: 'исполнена', color: 'text-accent' },
@@ -24,7 +26,9 @@ function useMyOrders() {
   const orders = useMarketStore((s) => s.myOrders);
   const fetchMyOrders = useMarketStore((s) => s.fetchMyOrders);
   useEffect(() => {
-    fetchMyOrders();
+    void fetchMyOrders();
+    const timer = setInterval(() => void fetchMyOrders(), REFRESH_MS);
+    return () => clearInterval(timer);
   }, [fetchMyOrders]);
   return orders;
 }
@@ -32,7 +36,7 @@ function useMyOrders() {
 export function MyActiveOrders() {
   const orders = useMyOrders().filter((o) => ACTIVE.includes(o.status));
   const cancelOrder = useMarketStore((s) => s.cancelOrder);
-  const isLoading = useMarketStore((s) => s.isLoading);
+  const loaded = useMarketStore((s) => s.myOrdersLoaded);
 
   const cancel = async (id: string) => {
     if (await askConfirm({ title: 'Отменить заявку?', message: 'Неисполненный остаток вернётся в сейф биржи.', confirmText: 'Отменить заявку', cancelText: 'Оставить' })) {
@@ -44,7 +48,7 @@ export function MyActiveOrders() {
     <section>
       <h3 className="mb-1 text-sm font-semibold text-content-primary">Мои заявки</h3>
       {orders.length === 0 && (
-        <p className="text-xs text-content-muted">{isLoading ? 'Загружаем…' : 'Нет ни одной — выставьте первую в форме выше.'}</p>
+        <p className="text-xs text-content-muted">{loaded ? 'Нет ни одной — выставьте первую в форме выше.' : 'Загружаем…'}</p>
       )}
       <ul>
         {orders.map((order) => {

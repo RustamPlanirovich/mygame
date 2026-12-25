@@ -4,12 +4,13 @@
  * Самый дорогой сброс в игре: сгорают улучшения, чертежи и концовки. Вернуться назад можно было, только если
  * игрок сам заранее сохранил партию, — а вспоминают об этом после. Теперь копию делает сама кнопка, тем же
  * запросом, что и «Сохранить» в «Сохранениях». Копии престижа не заводим: он бывает по нескольку раз за вечер,
- * и список сохранений состоял бы из них.
+ * и список сохранений состоял бы из них — прежнюю станцию хранит история версий (restartRun, bigplan 77).
  *
  * Сервер не ответил — не отказываем и не сбрасываем молча: вопрос задаётся ещё раз, уже без обещанной копии.
  */
 import { askConfirm } from './confirmStore';
 import { useGameStore } from './gameStore';
+import { restartRun } from './saveActions';
 import { saveProblemText } from './savePolicy';
 
 const two = (n: number): string => String(n).padStart(2, '0');
@@ -36,6 +37,6 @@ export async function ascendWithCopy(): Promise<boolean> {
     if (!anyway) return false;
   }
   // Пока сохраняли, игра шла: требования проверит само действие.
-  useGameStore.getState().performAscension();
+  await restartRun(() => useGameStore.getState().performAscension());
   return true;
 }

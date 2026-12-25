@@ -55,7 +55,7 @@ export function TradeHistory() {
     <section className="space-y-2">
       <h3 className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-content-muted">
         <span className="text-sm font-semibold text-content-primary">Мои сделки</span>
-        {trades.length > 0 && <span>продажи минус покупки и комиссии</span>}
+        {trades.length > 0 && <span>итог: продано минус куплено и комиссии</span>}
       </h3>
       {trades.length === 0 && (
         <p className="text-xs text-content-muted">

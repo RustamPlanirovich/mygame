@@ -282,7 +282,10 @@ export function BuildPanel() {
   const searching = debouncedQuery.trim().length > 0;
   // Сохранённая вкладка могла опустеть (или прийти из сейва другой главы) — тогда «Все».
   // В сейв это не пишется: вернётся глава — вернётся и вкладка.
-  const savedCategory: BuildPanelCategory = tabs.some((tab) => tab.id === filters.category) ? filters.category : 'all';
+  // Вкладка, названная ссылкой («Расширить склад»), — на этот раз, а не в настройки: она оставалась навсегда (bigplan 77).
+  const linkCategory = useUiStore((s) => s.catalogCategory);
+  const wantedCategory = linkCategory ?? filters.category;
+  const savedCategory: BuildPanelCategory = tabs.some((tab) => tab.id === wantedCategory) ? wantedCategory : 'all';
 
   /*
    * Первые строки, мимо вкладки, поиска и фильтров: добытчик выбранной жилы и здание, за которым привела
@@ -345,6 +348,7 @@ export function BuildPanel() {
 
   const pickCategory = (category: BuildPanelCategory) => {
     patch({ category });
+    useUiStore.getState().clearCatalogCategory();
     setFocusId(null);
     // Клик по вкладке посреди поиска — это «покажи категорию», а не «ищи внутри неё».
     if (query) {
@@ -447,7 +451,7 @@ export function BuildPanel() {
         items={tabs.map((tab) => ({ id: tab.id, label: tab.label }))}
         value={activeCategory}
         onChange={pickCategory}
-        className="shrink-0 flex-wrap px-1 pt-1"
+        className="hud-tabs-short shrink-0 flex-wrap px-1 pt-1"
       />
 
       {/* ——— контекст: куда именно мы строим ——— */}

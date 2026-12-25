@@ -29,7 +29,14 @@ export interface ShopItem {
   missing: number;
   /** Каких улучшений не хватает — названия. */
   needs: string[];
+  /** Что откроет первый уровень — названия; у купленного пусто: оно уже открыло. */
+  opens: string[];
 }
+
+const opensOf = (id: PrestigeUpgradeId): string[] =>
+  shownPrestigeUpgrades()
+    .filter((other) => PRESTIGE_UPGRADES[other].prerequisites.includes(id))
+    .map((other) => PRESTIGE_UPGRADES[other].name);
 
 const GROUP_ORDER: Record<ShopGroup, number> = { affordable: 0, saving: 1, locked: 2, ending: 3, maxed: 4 };
 
@@ -50,11 +57,57 @@ export function prestigeShop(prestige: PrestigeState, achievedEndings: readonly 
             : needs.length > 0
               ? 'locked'
               : 'saving';
-      return { id, group, level, cost, missing: Math.max(0, cost - prestige.availableQuantumPoints), needs };
+      return { id, group, level, cost, missing: Math.max(0, cost - prestige.availableQuantumPoints), needs, opens: level > 0 ? [] : opensOf(id) };
     })
     // Внутри группы — дешёвое первым: награда концовки бесплатна и встаёт в самый верх.
     .sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || a.cost - b.cost);
 }
+
+/**
+ * С чего начать: улучшение, которое открывает больше всего других; `null` — оно уже куплено (bigplan 77).
+ * Четыре одинаковые «Купить» не говорили, что одна из них — ключ к половине магазина.
+ */
+export function shopAdvice(shop: readonly ShopItem[]): PrestigeUpgradeId | null {
+  const key = shop.reduce((best, item) => (opensOf(item.id).length > opensOf(best.id).length ? item : best));
+  return key.level === 0 && opensOf(key.id).length > 0 ? key.id : null;
+}
+
+/** Где какая карточка стоит: `front` — открытый список, остальное — под разворотами. */
+export type ShopLayout = Record<'front' | 'locked' | 'ending' | 'maxed', PrestigeUpgradeId[]>;
+
+const placeOf = (group: ShopGroup): keyof ShopLayout => (group === 'affordable' || group === 'saving' ? 'front' : group);
+
+/** Раскладка при открытии вкладки. Советуемое — первым, если на него хватает: без кнопки ему сверху не место. */
+export function shopLayout(shop: readonly ShopItem[]): ShopLayout {
+  const layout: ShopLayout = { front: [], locked: [], ending: [], maxed: [] };
+  const advice = shopAdvice(shop);
+  const first = shop.find((item) => item.id === advice && item.group === 'affordable');
+  // Награда за концовку бесплатна — раньше неё не советуют ничего.
+  const free = shop.filter((item) => item.group === 'affordable' && item.cost === 0);
+  for (const item of new Set([...free, ...(first ? [first] : []), ...shop])) layout[placeOf(item.group)].push(item.id);
+  return layout;
+}
+
+/**
+ * Раскладка, пока вкладка открыта (bigplan 77). После покупки список пересортировывался по новым ценам, и под
+ * курсор вставало чужое «Купить»: шесть нажатий в одну точку купили пять разных улучшений. Карточка остаётся
+ * на своём месте, даже купленная целиком; то, что покупка открыла, встаёт в конец и никого не сдвигает.
+ */
+export function keepShopLayout(held: ShopLayout, shop: readonly ShopItem[]): ShopLayout {
+  const opened = shop.filter(({ id, group }) => placeOf(group) === 'front' && !held.front.includes(id)).map(({ id }) => id);
+  if (opened.length === 0) return held;
+  const rest = (ids: PrestigeUpgradeId[]) => ids.filter((id) => !opened.includes(id));
+  return { front: [...held.front, ...opened], locked: rest(held.locked), ending: rest(held.ending), maxed: rest(held.maxed) };
+}
+
+/** «За раз»: один уровень, десять, сколько хватит очков (bigplan 77). */
+export type BuyStep = 1 | 10 | 'max';
+export const BUY_STEPS: readonly { id: BuyStep; label: string }[] = [
+  { id: 1, label: '1' },
+  { id: 10, label: '10' },
+  { id: 'max', label: 'сколько хватит' },
+];
+export const stepLevels = (step: BuyStep): number => (step === 'max' ? Infinity : step);
 
 /** «У вас 12 QP — хватает на любое из 3»: именно «любое», все сразу на эти очки не купить. */
 export function shopHeadline(points: number, shop: readonly ShopItem[]): string {

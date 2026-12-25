@@ -64,7 +64,6 @@ function Launch() {
   const matrixGrows = useGameStore((s) => canGrow(PRODUCTION_MATRIX_UPGRADE_DEFS, s.productionMatrix.levels));
   const now = useNowTicker(1000);
   const scanners = starChart.levels.anomaly ?? 0;
-
   const { durationMs, rewardMult, chances } = expeditionPlan(ship, starChart, success);
   const have: Partial<Record<string, typeof energy>> = { energy, steel };
   const lines = costLines(EXPEDITION_COST, (id) => have[id]);
@@ -181,6 +180,7 @@ function ModuleSlot({ slot }: { slot: ShipSlot }) {
       <p>
         <span className="text-content-muted">{SHIP_SLOT_LABEL[slot]}:</span>{' '}
         <b>{SHIP_MODULE_DEFS[installed]?.name ?? 'не установлен'}</b>
+        {all[all.length - 1]?.id === installed && <span className="text-accent"> · лучший</span>}
         {moduleEffect(installed) && <span className="text-content-muted"> · {moduleEffect(installed)}</span>}
         {better.length === 0 && locked.length === 0 && <span className="text-content-muted"> · лучший</span>}
       </p>

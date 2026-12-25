@@ -301,6 +301,13 @@ const EXTRA = [
   'bar_chart',
   'candlestick_chart',
   'wallet',
+  // Здания культуры и бронепластины: своего значка у них не было (bigplan 77).
+  'auto_stories',
+  'fort',
+  'local_florist',
+  'park',
+  'piano',
+  'wb_twilight',
 ];
 
 /** Turns <circle>/<ellipse> primitives into path data so one <path> is enough. */

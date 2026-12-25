@@ -39,4 +39,12 @@ describe('кнопки «Торговли» говорят, что сделаю�
     expect(pieces(D(1000)).replace(/\s/g, ' ')).toBe('1 000');
     expect(pieces(D(43.27))).toBe('43.3');
   });
+
+  it('запас дрожит у предела склада — запись одна и та же (bigplan 77)', () => {
+    const plain = (n: number) => pieces(D(n)).replace(/\s/g, ' ');
+    expect(plain(39_499.8)).toBe('39 499');
+    expect(plain(39_500)).toBe('39 500');
+    expect(plain(999_999.9)).toBe('999 999');
+    expect(plain(1_500_000)).toBe('1.50M');
+  });
 });

@@ -10,7 +10,9 @@
  */
 import type { BuildPanelCategory, DepositType, GameState, TradeResourceType } from '../gameTypes';
 import type {
+  AnalyticsTabId,
   AppWindowId,
+  BuildingsFilter,
   FinanceTabId,
   GuildTabId,
   IcarusTabId,
@@ -22,6 +24,7 @@ import type {
   PrestigeTabId,
   ResearchTabId,
 } from '../../features/uiStore';
+import type { PlayersTabId } from '../gameTypes.market';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
 import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
@@ -41,11 +44,15 @@ export type GoalTarget =
   | { to: 'icarus'; tab: IcarusTabId }
   /** Окно «Склад» поверх любого раздела. */
   | { to: 'warehouse' }
-  /** Рынок на вкладке; для «Торговли» — ещё и товар с количеством: «Купить 5 за 834 ₡» (bigplan 77). */
-  | { to: 'market'; tab: MarketTabId; good?: TradeResourceType; amount?: string }
+  /**
+   * Рынок на вкладке; для «Торговли» — ещё и товар с количеством: «Купить 5 за 834 ₡» (bigplan 77). `players` — вкладка
+   * внутри «Игроков»: сделку сервера открывают на сейфе, а предложение — на предложениях.
+   */
+  | { to: 'market'; tab: MarketTabId; good?: TradeResourceType; amount?: string; players?: PlayersTabId }
   | { to: 'finance'; tab: FinanceTabId; loans?: LoansTabId }
   | { to: 'guild'; tab: GuildTabId }
   | { to: 'journal'; tab: JournalTabId }
+  | { to: 'analytics'; tab: AnalyticsTabId }
   /** «Сохранения» или «Профиль» — окна поверх игры. */
   | { to: 'window'; window: AppWindowId }
   /** Клетка базы на карте. */
@@ -53,6 +60,14 @@ export type GoalTarget =
   | { to: 'prestige'; tab: PrestigeTabId }
   | { to: 'research'; tab: ResearchTabId }
   | { to: 'megastructures'; tab: MegaTabId }
+  /** «Караваны» с заполненной формой: получатель и что ему привезти, id через запятую (bigplan 77). */
+  | { to: 'caravan'; platformId: string; cargo: string }
+  /** Сама платформа на карте. */
+  | { to: 'platform'; platformId: string }
+  /** «Здания» без выбранной клетки, сразу с отбором. */
+  | { to: 'buildings'; filter: BuildingsFilter }
+  /** «Энергия и экология», прокрученная к экологии. */
+  | { to: 'ecology' }
   | { to: 'section'; section: PanelSectionId };
 
 export interface GoalLink {
@@ -135,7 +150,10 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'prestige':
     case 'research':
     case 'megastructures':
+    case 'analytics':
       return target.to;
+    case 'caravan':
+      return 'logistics';
     case 'journal':
       return 'archive';
     case 'technology':
@@ -145,9 +163,13 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'warehouse':
     case 'window':
     case 'tile':
+    case 'platform':
       return null;
+    case 'ecology':
+      return 'power';
     case 'placed':
     case 'upgrade':
+    case 'buildings':
       return 'inspector';
     default:
       return 'build';

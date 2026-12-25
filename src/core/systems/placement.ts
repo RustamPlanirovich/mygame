@@ -13,7 +13,7 @@ import type Decimal from 'break_eternity.js';
 import type { Building, GridCoord, GridState, ResourceType } from '../gameTypes';
 import { depositLabel, resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
-import { canPlaceOnGrid } from './defensePlacement';
+import { gridRefusal } from './defensePlacement';
 import { isDepositExhausted, requiredDepositForBuilding } from './deposits';
 
 type Amounts = Partial<Record<ResourceType, Decimal>>;
@@ -93,11 +93,8 @@ export function placementRefusal(input: PlacementInput): string | null {
   const { kind, grid, pos, basePos, building } = input;
   const key = `${pos.x},${pos.y}`;
 
-  if (!canPlaceOnGrid(building.id, kind)) {
-    return kind === 'platform'
-      ? `${building.name} защищает только главную базу — на платформе ставьте оборону платформы.`
-      : `${building.name} работает только на орбитальной платформе.`;
-  }
+  const wrongGrid = gridRefusal(building, kind);
+  if (wrongGrid) return wrongGrid;
   if (pos.x < 0 || pos.y < 0 || pos.x >= grid.width || pos.y >= grid.height) {
     return 'Эта клетка за пределами поля.';
   }

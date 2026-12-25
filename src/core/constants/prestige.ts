@@ -49,7 +49,7 @@ const qpParam = (key: string, label: string, def: number, spec: Partial<BalanceS
 const QP_TECHNOLOGIES_PER_POINT = qpParam('technologies_per_point', 'Технологий на одно очко', 3, { max: 1000, int: true });
 const QP_CREDITS_PER_POINT = qpParam('credits_per_point', 'Кредитов забега на одно очко', 500000, { unit: '₡', step: 10000 });
 const QP_RESEARCH_PER_POINT = qpParam('research_per_point', 'Остатка очков исследований на одно очко', 50000, { step: 1000 });
-const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
+export const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
 /*
  * С КАКОГО ОЧКА ВАЛЮТА ПЛАТИТ ПО КОРНЮ (bigplan 72).
  *
@@ -215,14 +215,14 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
      * стройка и таймеры идут по часам и не ускоряются. Раньше переключатель «Fast Mode» в
      * панели менял флаг, который не читал никто (bigplan 59).
      */
-    description: 'Открывает переключатель ×2: пока он включён, производство идёт вдвое быстрее',
+    description: 'Производство идёт вдвое быстрее, пока включён переключатель ×2. После покупки он включён',
     icon: '⏩',
     cost: 20,
     maxLevel: 1,
     prerequisites: ['quantum_production', 'quantum_research'],
     effects: {
       gameSpeedMultiplier: 2.0,
-      special: 'Переключатель — на вкладке «Улучшения»',
+      special: 'Выключается здесь же, на вкладке «Улучшения»',
     },
     tier: 2,
     category: 'special',
@@ -497,6 +497,15 @@ export function softenedPoints(amount: Decimal, perPoint: number, knee: number):
   return Math.floor(knee * (2 * linear.div(knee).sqrt().toNumber() - 1));
 }
 
+/** Сколько валюты нужно на `points` очков — `softenedPoints` наоборот. */
+export function amountForPoints(points: number, perPoint: number, knee: number): Decimal {
+  if (points <= knee) return new Decimal(points).mul(perPoint);
+  return new Decimal(Math.pow((points / knee + 1) / 2, 2)).mul(knee).mul(perPoint);
+}
+
+/** С сотни очков одно лишнее уже ничего не решает: порог до него только удлинял бы строку. */
+const NEXT_POINT_UP_TO = 100;
+
 /** Слагаемое валюты. О пороге подпись говорит, только когда он пройден: в первых главах это лишний шум. */
 function currencyTerm(
   id: 'credits' | 'research' | 'influence',
@@ -522,7 +531,14 @@ export interface QuantumPointSource {
   /** «1 QP за 500K ₡»; за порогом — ещё и о том, что отдача упала. */
   tariff: string;
   qp: number;
+  /** «до +4 — 16 ₡/с»: сколько осталось до следующего очка (bigplan 77); у больших чисел — пусто. */
+  next: string;
 }
+
+/** «500K», а не «500.00K»: у круглого числа сотые ничего не значат. */
+export const formatRound = (value: Decimal | number): string => formatNumber(value).replace(/\.0+(?=\D|$)/, '');
+
+const nextPoint = (qp: number, left: string): string => (qp < NEXT_POINT_UP_TO ? `до +${qp + 1} — ${left}` : '');
 
 /**
  * Все пять источников, и с нулём тоже (bigplan 73). Разложение ниже нули опускает, и экран перезапуска молчал
@@ -536,31 +552,41 @@ export function quantumPointSources(state: QuantumPointsInput): QuantumPointSour
     unit: string,
     perPoint: { get(): number },
     knee: { get(): number },
-  ): QuantumPointSource => ({
-    id,
-    label,
-    amount: `${formatNumber(Decimal.max(amount, 0))}${unit}`,
-    // «500K», а не «500.00K»: тариф — круглое число, сотые в нём ничего не значат.
-    tariff: `1 QP за ${formatNumber(perPoint.get()).replace(/\.0+(?=\D|$)/, '')}${unit}${
-      amount.div(perPoint.get()).gt(knee.get()) ? `, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : ''
-    }`,
-    qp: softenedPoints(amount, perPoint.get(), knee.get()),
-  });
+  ): QuantumPointSource => {
+    const qp = softenedPoints(amount, perPoint.get(), knee.get());
+    const left = amountForPoints(qp + 1, perPoint.get(), knee.get()).sub(Decimal.max(amount, 0));
+    return {
+      id,
+      label,
+      amount: `${formatNumber(Decimal.max(amount, 0))}${unit}`,
+      tariff: `1 QP за ${formatRound(perPoint.get())}${unit}${
+        amount.div(perPoint.get()).gt(knee.get()) ? `, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : ''
+      }`,
+      qp,
+      next: nextPoint(qp, `ещё ${formatRound(left)}${unit}`),
+    };
+  };
   const technologies = state.technologiesResearched ?? 0;
+  const peakPoints = quantumPointsForPeak(state.peakValuePerSec);
+  const technologyStep = QP_TECHNOLOGIES_PER_POINT.get();
+  const technologyQp = Math.floor(technologies / technologyStep);
   return [
     {
       id: 'peak',
       label: 'Пик производства',
       amount: `${formatNumber(state.peakValuePerSec ?? 0)} ₡/с`,
       tariff: 'корень из этого числа',
-      qp: quantumPointsForPeak(state.peakValuePerSec),
+      qp: peakPoints,
+      next: nextPoint(peakPoints, `${formatRound((peakPoints + 1) ** 2)} ₡/с`),
     },
     {
       id: 'technologies',
       label: 'Технологии',
       amount: String(technologies),
-      tariff: `1 QP за ${QP_TECHNOLOGIES_PER_POINT.get()}`,
-      qp: Math.floor(technologies / QP_TECHNOLOGIES_PER_POINT.get()),
+      // Рядом стоит «Уйдёт: 3 исследованные»: без оговорки числа спорили друг с другом (bigplan 77).
+      tariff: `1 QP за ${technologyStep}, стартовые не в счёт`,
+      qp: technologyQp,
+      next: nextPoint(technologyQp, `ещё ${technologyStep * (technologyQp + 1) - technologies}`),
     },
     currency('credits', 'Кредиты забега', state.runCredits, ' ₡', QP_CREDITS_PER_POINT, QP_CREDITS_KNEE),
     currency('research', 'Остаток очков исследований', state.researchPoints, ' ОИ', QP_RESEARCH_PER_POINT, QP_RESEARCH_KNEE),
@@ -720,6 +746,33 @@ export function prestigeUpgradeCost(upgradeId: PrestigeUpgradeId, currentLevel: 
     return Math.ceil(upgrade.cost * Math.pow(upgrade.costGrowth, currentLevel));
   }
   return upgrade.cost * (currentLevel + 1);
+}
+
+/** Предел одной покупки: цену без роста администратор может поставить любую, и счёт уровней шёл бы без конца. */
+const MAX_LEVELS_AT_ONCE = 1000;
+
+/**
+ * Сколько уровней купят `want` нажатий и во что они обойдутся: не больше, чем хватает очков и чем осталось до
+ * предела (bigplan 77). Со 123 тысячами QP до упора было полторы сотни нажатий. Можно ли купить вообще, решает
+ * `canBuyPrestigeUpgrade`: тут только счёт.
+ */
+export function prestigeLevelsFor(
+  upgradeId: PrestigeUpgradeId,
+  prestige: Pick<PrestigeState, 'upgrades' | 'availableQuantumPoints'>,
+  want: number,
+): { levels: number; cost: number } {
+  const level = prestige.upgrades[upgradeId] ?? 0;
+  const { maxLevel } = PRESTIGE_UPGRADES[upgradeId];
+  const left = Math.min(want, maxLevel > 0 ? maxLevel - level : Infinity, MAX_LEVELS_AT_ONCE);
+  let levels = 0;
+  let cost = 0;
+  while (levels < left) {
+    const next = cost + prestigeUpgradeCost(upgradeId, level + levels);
+    if (next > prestige.availableQuantumPoints) break;
+    cost = next;
+    levels += 1;
+  }
+  return { levels, cost };
 }
 
 /** Есть ли у улучшения потолок уровней. `maxLevel: 0` — без предела. */

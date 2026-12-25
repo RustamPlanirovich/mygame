@@ -19,6 +19,10 @@ import { D, formatNumber } from '../core/math/format';
 import { planUnfreeze, recordClosedTrade, type TraderCapital } from '../core/systems/autoTraderCapital';
 import { FINANCE_CONFIG } from '../core/gameTypes.finance';
 import { unsecuredDebt } from '../core/systems/investmentIncome';
+import { getFundDefinition } from '../core/constants/funds';
+import { advicePurchase, findAdviceStock, isAdviceUseful, TRADER_MIN_BUY, TRADER_TRADES_PER_HOUR, type AdviceFacts } from '../core/systems/advisorAdvice';
+import { purchasePower } from '../core/systems/bankTopUp';
+import { roomLeft } from '../core/systems/incomeCap';
 import {
   RISK_PROFILE,
   normalizeDividends,
@@ -26,7 +30,7 @@ import {
   normalizeRecommendations,
 } from '../utils/advisorPayload';
 import { serverErrorText } from '../core/i18n/serverError';
-import { isStockPriceSourceServer, registerAdvisorBridge, useFinanceStore } from './financeStore';
+import { bankMoneyFacts, incomeRoom, isStockPriceSourceServer, registerAdvisorBridge, useFinanceStore } from './financeStore';
 
 // ==========================================
 // API ФУНКЦИИ
@@ -128,6 +132,8 @@ interface AdvisorStore {
 
   // Рекомендации
   recommendations: AdvisorRecommendation[];
+  /** Советы уже приходили: пустой список значит «нечего советовать», а не «ещё считаем» (bigplan 77). */
+  adviceLoaded: boolean;
 
   // P2P данные (кэш)
   p2pOffers: P2PLoanOffer[];
@@ -179,12 +185,14 @@ interface AdvisorStore {
     minCreditScore: number,
     requiresCollateral?: boolean
   ) => Promise<{ success: boolean; error?: string }>;
-  cancelP2POffer: (offerId: string) => Promise<boolean>;
+  cancelP2POffer: (offerId: string) => Promise<{ success: boolean; error?: string }>;
   borrowP2P: (
     offerId: string,
     creditScore: number
   ) => Promise<{ success: boolean; amountReceived?: string; error?: string }>;
   payP2PLoan: (loanId: string, amount: string) => Promise<{ success: boolean; error?: string }>;
+  /** Закрыть весь остаток из своего залога, не дожидаясь срока. */
+  payP2PFromCollateral: (loanId: string) => Promise<{ success: boolean; error?: string }>;
 
   // Офлайн-трейдинг
   offlineProfit: OfflineProfitResult | null;
@@ -239,10 +247,20 @@ const INITIAL_TRADER_STATS: AutoTraderStats = {
 
 type TradeResult = ExecuteResult & { profit?: Decimal };
 
-/** Модель пишет в совете то id бумаги, то её тикер. */
-function findStock(targetId: string) {
-  const symbol = targetId.toLowerCase();
-  return useFinanceStore.getState().stocks.find((s) => s.id === targetId || s.symbol.toLowerCase() === symbol);
+const findStock = (targetId: string) => findAdviceStock(targetId, useFinanceStore.getState().stocks);
+
+/** Деньги, пределы и портфель на сейчас — одни и те же для суммы на кнопке совета и для самой сделки. */
+export function adviceFacts(): AdviceFacts {
+  const finance = useFinanceStore.getState();
+  const { account, cash } = bankMoneyFacts();
+  return {
+    money: purchasePower(account, cash),
+    fundRoom: roomLeft(incomeRoom('fund')),
+    stockRoom: finance.getStockBuyAllowance().left,
+    dividendRoom: roomLeft(incomeRoom('stock')),
+    heldStocks: finance.positions.map((p) => p.stockId),
+    heldFunds: finance.fundInvestments.map((i) => i.fundId),
+  };
 }
 
 /**
@@ -252,30 +270,27 @@ function findStock(targetId: string) {
  * 5000 ₡» становилось «купить 5000 штук»), сделка отклонялась, а совет всё равно помечался
  * «Выполнено». У автотрейдера была своя, исправная копия — теперь она одна.
  *
- * @param maxAmount потолок одной покупки, ₡
+ * Деньги — счёт в банке и касса базы вместе, как у покупок во «Вложениях» (bigplan 77): только по счёту советник
+ * отвечал «нет денег» тому, у кого в кассе двадцать миллионов.
+ *
+ * @param traderMax потолок одной покупки автотрейдера, ₡. Он торгует только со счёта: кассу базы без спроса не тратит.
  */
-function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeResult {
+function executeTrade(rec: AdvisorRecommendation, traderMax?: Decimal): TradeResult {
   const finance = useFinanceStore.getState();
   const stock = findStock(rec.targetId);
-  const balance = D(finance.bank.balance);
-  let amount = D(rec.amount ?? '0');
-  if (maxAmount) amount = amount.min(maxAmount);
+  const facts = adviceFacts();
+  const purchase = advicePurchase(rec, traderMax ? { ...facts, money: D(finance.bank.balance) } : facts);
+  if (purchase?.refusal) return { success: false, error: purchase.refusal };
+  const cost = purchase && (traderMax ? purchase.cost.min(traderMax) : purchase.cost);
+  const amount = D(rec.amount ?? '0');
 
   switch (rec.type) {
     case 'buy_stock': {
-      if (!stock) return { success: false, error: 'Акция не найдена' };
-      if (amount.lte(0)) return { success: false, error: 'На счёте в банке нет денег' };
+      if (!stock || !cost) return { success: false, error: 'Акция не найдена' };
       // Комиссия входит в сумму; хвост 1e-9 — запас на округление, чтобы не попросить больше баланса.
-      const spend = amount
-        .min(balance)
-        .div(1 + FINANCE_CONFIG.STOCK_TRADING_FEE)
-        .min(finance.getStockBuyAllowance().left)
-        .mul(1 - 1e-9);
-      if (spend.lte(0)) {
-        return { success: false, error: balance.lte(0) ? 'На счёте в банке нет денег' : 'Дневной лимит покупки акций исчерпан' };
-      }
+      const spend = cost.div(1 + FINANCE_CONFIG.STOCK_TRADING_FEE).mul(1 - 1e-9);
       const result = finance.buyStock(stock.id, spend.div(D(stock.currentPrice)));
-      return { ...result, message: `Куплены акции ${stock.symbol} на ${formatNumber(spend)} ₡` };
+      return { ...result, message: `Куплены акции ${stock.symbol} на ${formatNumber(cost)} ₡` };
     }
     case 'sell_stock': {
       const position = stock && finance.positions.find((p) => p.stockId === stock.id);
@@ -284,9 +299,9 @@ function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeRes
       return { ...result, message: `Проданы все акции ${stock.symbol}` };
     }
     case 'buy_fund': {
-      const spend = amount.min(balance);
-      const result = finance.investInFund(rec.targetId, spend);
-      return { ...result, message: `Вложено в фонд ${formatNumber(spend)} ₡` };
+      if (!cost) return { success: false, error: 'Фонд не найден' };
+      const result = finance.investInFund(rec.targetId, cost);
+      return { ...result, message: `Вложено в фонд «${getFundDefinition(rec.targetId)?.name ?? ''}»: ${formatNumber(cost)} ₡` };
     }
     case 'sell_fund': {
       const investment = finance.fundInvestments.find((i) => i.fundId === rec.targetId);
@@ -399,6 +414,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
       lastAnalysisUpdate: 0,
       isLoadingAnalysis: false,
       recommendations: [],
+      adviceLoaded: false,
       p2pOffers: [],
       myP2POffers: [],
       myLoansAsLender: [],
@@ -589,6 +605,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
 
         try {
           const financeStore = useFinanceStore.getState();
+          const money = bankMoneyFacts();
           
           // Определяем профиль риска на основе настроек автотрейдера
           const riskTolerance = RISK_PROFILE[state.advisor.autoTrading.riskTolerance] ?? RISK_PROFILE.medium;
@@ -598,13 +615,14 @@ export const useAdvisorStore = create<AdvisorStore>()(
             body: JSON.stringify({
               // Паи тоже: без них сервер не советует продавать фонды, которые у игрока есть.
               portfolio: [...financeStore.positions, ...financeStore.fundInvestments],
-              balance: financeStore.bank.balance,
+              // Счёт и касса вместе — столько же, сколько видит сама покупка.
+              balance: purchasePower(money.account, money.cash).toString(),
               riskTolerance, // Передаём профиль риска для персонализации
             }),
           });
 
           if (response.ok && response.recommendations) {
-            set({ recommendations: normalizeRecommendations(response.recommendations) });
+            set({ recommendations: normalizeRecommendations(response.recommendations), adviceLoaded: true });
           }
         } catch (error) {
           console.error('Error fetching recommendations:', error);
@@ -769,6 +787,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
 
           if (response.ok) {
             await get().fetchMyP2PData();
+            void get().fetchP2PStats();
             return { success: true };
           }
 
@@ -784,15 +803,12 @@ export const useAdvisorStore = create<AdvisorStore>()(
             method: 'DELETE',
           });
 
-          if (response.ok) {
-            await get().fetchMyP2PData();
-            return true;
-          }
-
-          return false;
-        } catch (error) {
-          console.error('Error cancelling P2P offer:', error);
-          return false;
+          // И при отказе тоже: «уже взяли» значит, что список на экране устарел (bigplan 77).
+          await get().fetchMyP2PData();
+          void get().fetchP2PStats();
+          return response.ok ? { success: true } : { success: false, error: serverErrorText(response, 'Не удалось отменить предложение') };
+        } catch {
+          return { success: false, error: NO_ANSWER };
         }
       },
 
@@ -803,11 +819,10 @@ export const useAdvisorStore = create<AdvisorStore>()(
             body: JSON.stringify({ creditScore }),
           });
 
-          if (response.ok) {
-            await get().fetchMyP2PData();
-            await get().fetchP2POffers();
-            return { success: true, amountReceived: response.amountReceived };
-          }
+          // Отказ «уже закрыто» — тоже повод перечитать: иначе предложение стояло бы с живой кнопкой до полуминуты.
+          await Promise.all([get().fetchMyP2PData(), get().fetchP2POffers()]);
+          void get().fetchP2PStats();
+          if (response.ok) return { success: true, amountReceived: response.amountReceived };
 
           return { success: false, error: serverErrorText(response, 'Не удалось взять заём') };
         } catch {
@@ -828,6 +843,16 @@ export const useAdvisorStore = create<AdvisorStore>()(
           }
 
           return { success: false, error: serverErrorText(response, 'Платёж не прошёл') };
+        } catch {
+          return { success: false, error: NO_ANSWER };
+        }
+      },
+
+      payP2PFromCollateral: async (loanId) => {
+        try {
+          const response = await fetchWithAuth(`/p2p/loans/${loanId}/pay-collateral`, { method: 'POST', body: '{}' });
+          await get().fetchMyP2PData();
+          return response.ok ? { success: true } : { success: false, error: serverErrorText(response, 'Не удалось закрыть заём из залога') };
         } catch {
           return { success: false, error: NO_ANSWER };
         }
@@ -866,7 +891,6 @@ export const useAdvisorStore = create<AdvisorStore>()(
         
         // === КОНСТАНТЫ ЗАЩИТЫ КАПИТАЛА ===
         const ABSOLUTE_MAX_TRADE = D(20000);     // Макс. сумма одной сделки
-        const MAX_TRADES_PER_HOUR = 10;          // Лимит сделок в час
         
         // Сбрасываем счётчик сделок каждый час
         const now = Date.now();
@@ -900,7 +924,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
         }
         
         // Проверяем лимит сделок
-        if (stats.tradesThisHour >= MAX_TRADES_PER_HOUR) {
+        if (stats.tradesThisHour >= TRADER_TRADES_PER_HOUR) {
           console.log('[AutoTrader] Hourly trade limit reached:', stats.tradesThisHour);
           set({ autoTraderStats: stats });
           return;
@@ -1138,7 +1162,8 @@ export const useAdvisorStore = create<AdvisorStore>()(
               ? current.positions.find((p) => p.stockId === findStock(rec.targetId)?.id)
               : current.fundInvestments.find((i) => i.fundId === rec.targetId);
             if (held) room = room.sub(D(held.currentValue));
-            if (D(rec.amount || '0').min(room).lt(100)) {
+            // Предел дохода занят — покупка не принесёт ничего, деньги просто застряли бы в ней (bigplan 77).
+            if (!isAdviceUseful(rec, adviceFacts()) || D(rec.amount || '0').min(room).lt(TRADER_MIN_BUY)) {
               console.log('[AutoTrader] Skipped - amount too small');
               continue;
             }
@@ -1161,7 +1186,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
             });
             
             // Проверяем лимит сделок после каждой
-            if (stats.tradesThisHour >= MAX_TRADES_PER_HOUR) {
+            if (stats.tradesThisHour >= TRADER_TRADES_PER_HOUR) {
               console.log('[AutoTrader] Hourly limit reached, stopping');
               break;
             }
@@ -1249,6 +1274,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
           marketAnalysis: null,
           lastAnalysisUpdate: 0,
           recommendations: [],
+          adviceLoaded: false,
           p2pOffers: [],
           myP2POffers: [],
           myLoansAsLender: [],
@@ -1319,6 +1345,7 @@ function hydrateAdvisor(raw: unknown): void {
       autoTrading,
     },
     recommendations: [],
+    adviceLoaded: false,
     autoTraderStats: pickValid(INITIAL_TRADER_STATS, section?.autoTraderStats),
   });
 

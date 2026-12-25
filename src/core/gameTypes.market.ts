@@ -48,6 +48,9 @@ export interface MarketOrderDTO {
   escrow?: { resource: string; credits: string };
 }
 
+/** Вкладки «Игроков»: торговать (со своими заявками), сейф, адресные предложения, история с ценами (bigplan 73). */
+export type PlayersTabId = 'orders' | 'vault' | 'offers' | 'history';
+
 // Трейдер (профиль игрока на бирже)
 export interface TraderProfile {
   playerId: string;
@@ -290,6 +293,20 @@ export interface MarketPricesResponse {
   error?: string;
 }
 
+/** Товар, по которому сейчас есть заявки, и лучшие цены в них. Стороны без заявок — null. */
+export interface TradedGoodDTO {
+  resource: TradeResourceType;
+  orders: number;
+  bid: string | null;
+  ask: string | null;
+}
+
+export interface TradedGoodsResponse {
+  ok: boolean;
+  resources?: TradedGoodDTO[];
+  error?: string;
+}
+
 export interface OrderBookResponse {
   ok: boolean;
   orderBook: OrderBookDTO;
@@ -383,6 +400,8 @@ export interface VaultLedgerEntryDTO {
   id: string;
   resource: string;
   delta: string;
+  /** Сколько заморожено (плюс) или разморожено (минус). null — запись сделана до того, как сервер стал это помнить. */
+  lockedDelta?: string | null;
   reason: string;
   refId: string | null;
   balanceAfter: string;

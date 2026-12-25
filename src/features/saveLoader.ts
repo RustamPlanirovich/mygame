@@ -7,7 +7,7 @@
  */
 import { getCurrentServerSlotId, switchGameSlot } from '../utils/settingsApi';
 import { openSlotForPlay } from '../utils/slotRecovery';
-import { asVaultSeq, snapshotContinues, type VaultOp, type WorkingInfo } from './savePolicy';
+import { asFileRun, asVaultSeq, snapshotContinues, type FileRun, type VaultOp, type WorkingInfo } from './savePolicy';
 import { getSaveSession } from './saveRevision';
 import { getLatestSave, readSnapshot, readWorking } from './saveTransport';
 
@@ -20,6 +20,8 @@ export type SlotSave =
       /** Операции сейфа, учтённые в `data`; vaultOp — та, что ушла из этого снимка без ответа. */
       vaultSeq: number | null;
       vaultOp?: VaultOp;
+      /** Партия из файла другой игры (savePolicy.FileRun). */
+      fileRun?: FileRun | null;
       data: any;
       fromSnapshot: boolean;
     }
@@ -114,6 +116,7 @@ export async function fetchSlotSave(options: {
       revision: working?.revision ?? null,
       vaultSeq: useSnapshot ? (snapshot!.vaultSeq ?? null) : (working?.vaultSeq ?? asVaultSeq(body.vaultSeq)),
       vaultOp: useSnapshot ? snapshot!.vaultOp : undefined,
+      fileRun: working ? working.fileRun : asFileRun(row.fileRun),
       data: useSnapshot ? snapshot!.data : row.data,
       fromSnapshot: useSnapshot,
     };
@@ -134,7 +137,7 @@ export function loadProblemText(error: string): string {
     case 'CLIENT_OUTDATED':
       return 'Игра обновилась, а эта страница открыта в старой версии. Обновите страницу.';
     case 'SAVE_BROKEN':
-      return 'Сохранение не удалось прочитать. Оно не изменено: попробуйте ещё раз или откройте ручную копию.';
+      return 'Сохранение не удалось прочитать. Оно не изменено: попробуйте ещё раз или откройте прежнюю версию в «Сохранениях».';
     case 'SLOT_CHANGED':
     case 'SLOT_NOT_FOUND':
       return 'Эту игру удалили или закрыли в другом месте.';

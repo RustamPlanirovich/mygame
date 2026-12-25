@@ -10,7 +10,7 @@ import { formatNumber } from '../../core/math/format.ts';
 import type { Policy, PolicyId } from '../../core/gameTypes';
 import { POLICIES, policyObstacles } from '../../core/constants/policies';
 import { HANDLED_SPECIAL_EFFECTS } from '../../core/production/policyEffects';
-import { policyEffectLines, policyOffHint, policyPriceText, policyStartQuestion } from '../../core/systems/policyCard';
+import { policyEffectLines, policyOffHint, policyPriceText, policyStartQuestion, policySwapQuestion } from '../../core/systems/policyCard';
 import { POLICY_TABS, policyList, type PolicyRow, type PolicyTab } from '../../core/systems/policyList';
 import { askConfirm } from '../../features/confirmStore';
 import { formatTimeRemaining } from '../../utils/contractHelpers';
@@ -50,6 +50,10 @@ export function PoliticsPanel() {
   const activatePolicy = useGameStore((s) => s.activatePolicy);
   const deactivatePolicy = useGameStore((s) => s.deactivatePolicy);
   const [tab, setTab] = useState<PolicyTab>('available');
+  /** Включённые, пока открыта вкладка: остаются на своём месте (policyList). */
+  const [kept, setKept] = useState<PolicyId[]>([]);
+  /** Политика, для которой выбирают, что отключить. */
+  const [swapFor, setSwapFor] = useState<PolicyId | null>(null);
 
   const active = politics.activePolicies.map((id) => POLICIES[id]).filter(Boolean);
   // Приход и содержание — те же, что в тике: по ним же он предупредит и отключит (п. 165).
@@ -59,8 +63,8 @@ export function PoliticsPanel() {
     secondsUntilBroke(influence - policy.influenceCost, income, upkeep + policy.influenceUpkeep);
 
   const { open, later } = useMemo(
-    () => policyList(tab, technologies, politics.activePolicies),
-    [tab, technologies, politics.activePolicies],
+    () => policyList(tab, technologies, politics.activePolicies, kept),
+    [tab, technologies, politics.activePolicies, kept],
   );
   const availableCount = useMemo(
     () => policyList('available', technologies, politics.activePolicies).open.length,
@@ -77,6 +81,21 @@ export function PoliticsPanel() {
     });
     if (question && !(await askConfirm({ ...question, type: 'warning' }))) return;
     activatePolicy(policy.id);
+    setKept((ids) => [...ids, policy.id]);
+  };
+
+  // Все места заняты: выбор и один вопрос вместо похода наверх, отключения и поисков карточки заново (bigplan 77).
+  const swap = async (out: Policy, into: Policy) => {
+    const seconds = secondsUntilBroke(influence - into.influenceCost, income, upkeep - out.influenceUpkeep + into.influenceUpkeep);
+    if (!(await askConfirm({ ...policySwapQuestion(out, into, seconds), type: 'warning' }))) return;
+    const now = useGameStore.getState();
+    const rest = now.politics.activePolicies.filter((id) => id !== out.id);
+    // Пока окно висело, влияние могло уйти: отключить одну и не включить другую — хуже, чем не менять.
+    if (policyObstacles(into.id, now.currency.influence.toNumber(), now.research.technologies, rest, now.politics.maxActivePolicies).length > 0) return;
+    deactivatePolicy(out.id);
+    activatePolicy(into.id);
+    setKept((ids) => [...ids, into.id]);
+    setSwapFor(null);
   };
 
   // Отключить стоило одного касания, а вернуть — сотен влияния: кнопка стоит в каждой строке (bigplan 73).
@@ -96,6 +115,12 @@ export function PoliticsPanel() {
   const card = ({ policy, active: isActive, missing }: PolicyRow) => {
     const reasons = isActive || missing.length > 0 ? [] : obstacles(policy.id);
     const canStart = !isActive && missing.length === 0 && reasons.length === 0;
+    const canSwap =
+      !isActive &&
+      missing.length === 0 &&
+      active.length >= politics.maxActivePolicies &&
+      active.length > 0 &&
+      influence >= policy.influenceCost;
     const lasts = canStart ? secondsWith(policy) : null;
     return (
       <article key={policy.id} className={`rounded border p-2.5 ${isActive ? 'border-accent/50' : 'border-edge'}`}>
@@ -118,6 +143,13 @@ export function PoliticsPanel() {
             <ActionButton tone="primary" className="shrink-0" onClick={() => void activate(policy)}>
               Включить
             </ActionButton>
+          ) : canSwap ? (
+            <ActionButton
+              className="shrink-0"
+              onClick={() => setSwapFor(swapFor === policy.id ? null : policy.id)}
+            >
+              Заменить…
+            </ActionButton>
           ) : null}
         </div>
         <Details policy={policy} />
@@ -133,8 +165,19 @@ export function PoliticsPanel() {
             ))}
           </p>
         )}
-        {reasons.map((reason) => (
-          <p key={reason} className="mt-0.5 text-[0.75rem] text-warning">
+        {canSwap && swapFor === policy.id && (
+          <div className="mt-1.5 space-y-1 text-[0.75rem]">
+            <p className="text-content-secondary">Вместо какой:</p>
+            <div className="flex flex-wrap gap-1.5">
+              {active.map((out) => (
+                <button key={out.id} type="button" className="btn hud-touch" onClick={() => void swap(out, policy)}>
+                  {out.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {(canSwap ? [] : reasons).map((reason) => (          <p key={reason} className="mt-0.5 text-[0.75rem] text-warning">
             {reason}
           </p>
         ))}
@@ -203,7 +246,11 @@ export function PoliticsPanel() {
               type="button"
               role="tab"
               aria-selected={tab === id}
-              onClick={() => setTab(id)}
+              onClick={() => {
+                setTab(id);
+                setKept([]);
+                setSwapFor(null);
+              }}
               className={`shrink-0 whitespace-nowrap rounded border px-2 py-1 text-[0.75rem] font-semibold ${
                 tab === id ? 'border-accent text-accent' : 'border-edge text-content-secondary hover:text-content-primary'
               }`}

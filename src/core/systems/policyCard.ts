@@ -87,6 +87,21 @@ export const policyOffHint = (policy: Pick<Policy, 'influenceCost'>): string =>
 const formatWhole = (value: number): string =>
   value < 1000 ? String(Math.round(value * 100) / 100) : value < 1e6 ? Math.round(value).toLocaleString('ru-RU') : formatNumber(value);
 
+/** Вопрос «заменить одну на другую»: что уйдёт, что спишется и надолго ли хватит (bigplan 77). */
+export function policySwapQuestion(
+  out: Pick<Policy, 'name'>,
+  into: Pick<Policy, 'name' | 'influenceCost'>,
+  secondsLeft: number | null,
+): { title: string; message: string; confirmText: string } {
+  const lasts = secondsLeft === null ? '' : ` Влияния после этого хватит на ${secondsLeft < 1 ? 'меньше секунды' : formatTimeRemaining(secondsLeft)}.`;
+  return {
+    title: `Включить «${into.name}» вместо «${out.name}»?`,
+    message:
+      `«${out.name}» отключится, влияние за неё не вернётся. Включение «${into.name}» заберёт ${formatWhole(into.influenceCost)} влияния.${lasts}`,
+    confirmText: 'Заменить',
+  };
+}
+
 export interface PolicyStart {
   policy: Pick<Policy, 'name' | 'influenceCost' | 'influenceUpkeep'>;
   influence: number;

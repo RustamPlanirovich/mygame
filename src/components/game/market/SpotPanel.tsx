@@ -11,18 +11,27 @@ import { TRADE_LABEL } from '../../../core/constants/labels';
 import { amountFromText } from '../../../core/math/amountDraft';
 import { D, formatNumber } from '../../../core/math/format';
 import { buildingGateOf } from '../../../core/systems/buildingAccess';
-import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf } from '../../../core/systems/marketPrice';
+import { brokerKeep } from '../../../core/systems/broker';
+import { buyUnitPrice, marketQuote, priceMood, sellUnitPrice, tradeTermsOf } from '../../../core/systems/marketPrice';
 import { buyDeal, pieces, sellDeal, type SpotDeal } from '../../../core/systems/spotDeal';
 import { isStockFull, spotBuyLock, spotChips, spotGoods } from '../../../core/systems/spotMarket';
 import { inputAmount } from '../../../core/systems/storageRoom';
+import { askConfirm } from '../../../features/confirmStore';
 import { useGameStore } from '../../../features/gameStore';
 import { useUiStore } from '../../../features/uiStore';
 import { useOpenSpotGoods } from '../../../hooks/useSpotGoods';
 import { ActionButton } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
 import { BrokerCard } from './BrokerCard';
+import { BrokerWarning } from './BrokerWarning';
 import { GoodsPicker } from './GoodsPicker';
 import { SpotPriceChart } from './SpotPriceChart';
+
+/**
+ * Дороже этой доли кассы «До полного» спрашивает. Кнопка на два миллиона стоит в восьми точках под «Купить 100», и
+ * обратно рынок даёт на треть меньше (bigplan 77). Набранное число не спрашивает: его уже назвали.
+ */
+const ASK_FROM_SHARE = 0.1;
 
 /** С чего открыть «Торговлю», если товар ещё не выбирали: полный склад — первый повод сюда прийти. */
 function firstGood(openToBuy: ReadonlySet<TradeResourceType>): TradeResourceType {
@@ -34,6 +43,7 @@ function firstGood(openToBuy: ReadonlySet<TradeResourceType>): TradeResourceType
 function DealCard({
   title,
   price,
+  mood,
   sumLabel,
   sum,
   tone,
@@ -44,6 +54,8 @@ function DealCard({
 }: {
   title: string;
   price: Decimal;
+  /** Дорого или дёшево сейчас: без этого цену не с чем сравнить. */
+  mood?: string | null;
   sumLabel: string;
   sum: Decimal;
   tone: 'primary' | 'info';
@@ -57,6 +69,7 @@ function DealCard({
       <h3 className="text-xs text-content-muted">
         <span className="text-sm font-semibold text-content-primary">{title}</span> по{' '}
         <span className="font-mono tabular-nums text-content-secondary">{formatNumber(price)} ₡</span>
+        {mood && <span className="block">{mood}</span>}
       </h3>
       {/* Рынок товар не продаёт — «заплатите 0.00 ₡» обещало его даром. */}
       {sum.gt(0) && (
@@ -90,6 +103,7 @@ export function SpotPanel() {
   const credits = useGameStore((s) => s.currency.credits);
   const policies = useGameStore((s) => s.politics.activePolicies);
   const levels = useGameStore((s) => s.research.levels);
+  const demons = useGameStore((s) => s.demons);
   const sellResource = useGameStore((s) => s.sellResource);
   const buyResource = useGameStore((s) => s.buyResource);
 
@@ -103,7 +117,8 @@ export function SpotPanel() {
   const terms = useMemo(() => tradeTermsOf(policies, levels), [policies, levels]);
   const quoteOf = (r: TradeResourceType) => marketQuote(prices[r], event?.multiplier);
   const buyPriceOf = (r: TradeResourceType) => buyUnitPrice(quoteOf(r), terms, r);
-  const sellPrice = sellUnitPrice(quoteOf(good), terms);
+  const sellPriceOf = (r: TradeResourceType) => sellUnitPrice(quoteOf(r), terms);
+  const sellPrice = sellPriceOf(good);
   const buyPrice = buyPriceOf(good);
 
   // Причину считаем только у закрытого товара: у открытого её нет, а расчёт обходит весь каталог.
@@ -118,7 +133,9 @@ export function SpotPanel() {
   const sellAll = sellDeal({ want: have, have, unitPrice: sellPrice });
   const buyInput = { have, cap, credits, unitPrice: buyPrice, lock: lock?.text ?? null };
   const buy = buyDeal({ ...buyInput, want });
-  const buyFull = buyDeal({ ...buyInput, want: cap.sub(have).max(0) });
+  // Доверху при Брокере не покупаем: верхние 10 % он продал бы в ту же секунду, на треть дешевле (bigplan 77).
+  const keep = brokerKeep(good, cap, demons);
+  const buyFull = buyDeal({ ...buyInput, want: (keep ?? cap).sub(have).max(0) });
   const full = isStockFull(have, cap);
 
   /** Сделку проводит стор и урезает её по-своему, поэтому итог читаем по кассе, а не по обещанию кнопки. */
@@ -135,6 +152,18 @@ export function SpotPanel() {
     );
   };
 
+  const fillUp = async () => {
+    const { amount, credits: cost } = buyFull;
+    const agreed =
+      cost.lte(credits.mul(ASK_FROM_SHARE)) ||
+      (await askConfirm({
+        title: `Купить ${pieces(amount)} за ${formatNumber(cost)} ₡?`,
+        message: `${TRADE_LABEL[good]}. В кассе останется ${formatNumber(credits.sub(cost).max(0))} ₡.`,
+        confirmText: 'Купить',
+      }));
+    if (agreed) run('buy', amount);
+  };
+
   const choose = (r: TradeResourceType) => {
     setSpotGood(r);
     setLastDeal(null);
@@ -142,7 +171,7 @@ export function SpotPanel() {
 
   return (
     <div className="space-y-3">
-      <GoodsPicker selected={good} onSelect={choose} openToBuy={openToBuy} buyPriceOf={buyPriceOf} />
+      <GoodsPicker selected={good} onSelect={choose} openToBuy={openToBuy} buyPriceOf={buyPriceOf} sellPriceOf={sellPriceOf} />
 
       <div>
         <div className="mb-1 flex items-baseline justify-between gap-2 text-xs text-content-muted">
@@ -183,6 +212,7 @@ export function SpotPanel() {
         <DealCard
           title="Продать"
           price={sellPrice}
+          mood={priceMood(quoteOf(good), good)}
           sumLabel="получите"
           sum={sell.credits}
           tone="primary"
@@ -221,12 +251,13 @@ export function SpotPanel() {
             </p>
           )}
           {!buyFull.refusal && buy.amount.lt(buyFull.amount) && (
-            <button type="button" className="btn btn-block hud-touch px-1 text-xs" onClick={() => run('buy', buyFull.amount)}>
-              {buyFull.note ? `На все: ${pieces(buyFull.amount)}` : 'До полного'} за {formatNumber(buyFull.credits)} ₡
+            <button type="button" className="btn btn-block hud-touch mt-3 px-1 text-xs" onClick={() => void fillUp()}>
+              {buyFull.note ? `На все: ${pieces(buyFull.amount)}` : keep ? 'До 90 %' : 'До полного'} за {formatNumber(buyFull.credits)} ₡
             </button>
           )}
         </DealCard>
       </div>
+      {!buy.refusal && <BrokerWarning good={good} incoming={buy.amount} />}
       {lastDeal && (
         <p role="status" className="text-xs text-content-secondary">
           {lastDeal}
@@ -234,7 +265,7 @@ export function SpotPanel() {
       )}
 
       <BrokerCard />
-      <SpotPriceChart points={history ?? []} />
+      <SpotPriceChart quotes={history ?? []} sellMultiplier={terms.sell} />
     </div>
   );
 }

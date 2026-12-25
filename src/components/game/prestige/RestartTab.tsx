@@ -10,25 +10,26 @@
  */
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { prestigeGainMultiplier, quantumPointsInputOf, useGameStore } from '../../../features/gameStore';
+import { quantumPointsInputOf, useGameStore } from '../../../features/gameStore';
+import { prestigeForecast } from '../../../features/prestigeForecast';
 import { D, formatNumber } from '../../../core/math/format';
-import { CHAPTER_CLEAR_QP, forecastQuantumPointsInput, quantumPointBreakdown } from '../../../core/constants/prestige';
-import { baseCreditsPerSecond, currencyProximityMultipliers, poweredMultipliers } from '../../../core/production/currencyRates';
-import { influenceIncome } from '../../../core/systems/influenceIncome';
+import { CHAPTER_CLEAR_QP } from '../../../core/constants/prestige';
+import { TECHNOLOGIES } from '../../../core/constants/technologies';
+import { plural } from '../../../core/i18n/plural';
+import { technologiesNow } from '../../../core/research/techPath';
+import { technologyPoints } from '../../../core/systems/quantumOutlook';
 import { bankPoints } from '../../../core/systems/runLoss';
 import { megastructureWarning, restartQuestion, waitAdvice, type RestartRow } from '../../../core/systems/restartSummary';
 import { goalLinks } from '../../../core/systems/goalLinks';
 import { formatPoints } from '../../../core/systems/confirmTexts';
-import { restartOpens, stepTask } from '../../../core/systems/scenarioGoal';
+import { stepTask } from '../../../core/systems/scenarioGoal';
 import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige, storyPrestigeOf } from '../../../core/constants/chapters';
 import { OWN_PRODUCTION_MIN } from '../../../core/constants/scenario';
 import { SANDBOX_RULES, isSandboxMap } from '../../../core/constants/maps';
 import { bankFacts } from '../../../features/financeStore';
 import { askConfirm } from '../../../features/confirmStore';
 import { prestigeSummaryNow } from '../../../features/restartFacts';
-import { aggregatePolicyEffects } from '../../../core/production/policyEffects';
-import { effectiveDisabledTiles } from '../../../core/systems/construction';
-import { baseOutputMeter } from '../../../core/systems/outputMeter';
+import { restartRun } from '../../../features/saveActions';
 import type { GameState } from '../../../core/gameTypes';
 import type { MapId } from '../../../core/gameTypes.maps';
 import { useNowTicker } from '../../../hooks/useNowTicker';
@@ -64,31 +65,7 @@ function GainTable({ rows }: { rows: readonly RestartRow[] }) {
 
 /** Сколько даст престиж сейчас и потом и стоит ли сперва забрать деньги из банка. */
 function forecast(state: GameState) {
-  const input = quantumPointsInputOf(state);
-  const mult = prestigeGainMultiplier(state);
-
-  // Ставки валют — как их считает тик и показывает шапка: клетки × соседство × политики × энергия.
-  const multipliers = poweredMultipliers(
-    currencyProximityMultipliers(
-      state.buildings,
-      aggregatePolicyEffects(state.politics.activePolicies).buildingTypeMultipliers,
-    ),
-    state.energyFlow.work,
-    state.energyEfficiency,
-  );
-  const placed = {
-    levels: state.grid.tileLevels,
-    stopped: effectiveDisabledTiles(state.grid.tileDisabled, state.grid.tileJobs),
-  };
-  const rates = {
-    credits: baseCreditsPerSecond(state.grid.tiles, multipliers, placed),
-    // Со всеми множителями — из шага игры, как в шапке.
-    researchPoints: D(baseOutputMeter.research),
-    // Вместе с мегаструктурами: в седьмой главе они главный источник QP, без них прогноз врал бы вниз.
-    influence: D(influenceIncome(state)),
-  };
-  const at = (seconds: number) =>
-    Math.floor(quantumPointBreakdown(forecastQuantumPointsInput(input, rates, seconds)).total * mult);
+  const { input, multiplier: mult, at } = prestigeForecast(state);
   const bank = bankFacts();
   const outsideWallet = bank.account.add(bank.savings).add(bank.investments);
   // Совет вывести деньги — только когда он принесёт хотя бы одно очко (bigplan 71).
@@ -103,6 +80,13 @@ function forecast(state: GameState) {
     outsideWallet,
     outsidePoints: outsideWallet.gt(0) ? bankPoints(input, quantumPointsInputOf(withBank), mult) : 0,
     debt: bank.debt,
+    // «Ещё 1 технология → +1 QP»: лишние очки исследований лежали без дела, и об этом молчали (bigplan 77).
+    study: technologyPoints(
+      input,
+      mult,
+      technologiesNow(state).map((id) => TECHNOLOGIES[id].cost),
+      state.currency.researchPoints.toNumber(),
+    ),
   };
 }
 
@@ -130,6 +114,8 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
    */
   const second = useNowTicker(1000);
   const upgrades = useGameStore((s) => s.prestige.upgrades);
+  // И сам перезапуск: ещё секунду вкладка обещала очки забега, которого уже нет (bigplan 77).
+  const restarts = useGameStore((s) => s.prestige.prestigeCount);
   const canChoosePlanet = isFeatureUnlocked('maps', useGameStore(selectChapterPrestige));
   const stepsLeft = useGameStore(useShallow((s) => chapterStepsRemaining(storyPrestigeOf(s), s.scenario.completedIds)));
   const performPrestige = useGameStore((s) => s.performPrestige);
@@ -143,15 +129,13 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
       summary: prestigeSummaryNow(targetMap),
       gain: state.calculatePrestigeGain(),
       demolishes: megastructureWarning(state),
-      // Ради чего перезапускать: прогноз называл QP и молчал о новой главе (bigplan 71).
-      opens: restartOpens(state),
       // Главу уже проходили в прошлом цикле: за пустой перезапуск она не платит (аудит 12.2026, п. 45).
       chapterIdle: chapterReward(state) === 'idle',
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
-  }, [second, upgrades, targetMap]);
+  }, [second, upgrades, restarts, targetMap]);
 
-  const { now, inHalfHour, inTwoHours, wait, outsideWallet, outsidePoints, debt } = view.forecast;
+  const { now, inHalfHour, inTwoHours, wait, outsideWallet, outsidePoints, debt, study } = view.forecast;
   const cleared = stepsLeft.length === 0;
 
   /*
@@ -165,7 +149,7 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
       confirmText: 'Престиж',
       type: 'alert',
     });
-    if (agreed) performPrestige(targetMap);
+    if (agreed) await restartRun(() => performPrestige(targetMap));
   };
 
   return (
@@ -173,10 +157,12 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
       {!cleared && <ChapterLeft state={view.state} steps={stepsLeft} />}
       <div className="text-[0.75rem] leading-snug text-content-secondary">
         <p>
-          Престиж сейчас даст <b className="text-info">{formatPoints(now)} QP</b>, через 30 минут — {formatPoints(inHalfHour)},
-          через 2 часа — {formatPoints(inTwoHours)}: {wait}
+          Престиж сейчас даст <b className="text-info">{formatPoints(now)} QP</b>
+          {/* Одно и то же число трижды подряд читалось как сбой (bigplan 77). */}
+          {(inHalfHour !== now || inTwoHours !== now) &&
+            `, через 30 минут — ${formatPoints(inHalfHour)}, через 2 часа — ${formatPoints(inTwoHours)}`}
+          : {wait}
         </p>
-        {view.opens && <p className="mt-1 text-info">{view.opens}</p>}
         {view.chapterIdle && (
           <p className="mt-1 text-content-muted">
             За эту главу ещё +{CHAPTER_CLEAR_QP} QP — когда база забега заработает: пик от {formatNumber(D(OWN_PRODUCTION_MIN.get()))} ₡/с.
@@ -198,7 +184,24 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
       {isSandboxMap(targetMap) && <p className="text-[0.75rem] text-warning">{SANDBOX_RULES}</p>}
       <OutcomeBlocks
         blocks={restartQuestion(view.summary).blocks}
-        gain={<GainTable rows={view.summary.rows} />}
+        gain={
+          <>
+            {view.summary.chapter.length > 0 && (
+              <ul className="mb-1.5 list-disc space-y-0.5 pl-3.5 text-[0.75rem] leading-snug text-info">
+                {view.summary.chapter.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+            <GainTable rows={view.summary.rows} />
+            {study && (
+              <p className="mt-1.5 text-[0.75rem] leading-snug text-content-secondary">
+                Ещё {study.count} {plural(study.count, 'технология', 'технологии', 'технологий')} → +{study.qp} QP, очков хватает:{' '}
+                <PlaceLink target={{ to: 'research', tab: 'tree' }}>Исследования</PlaceLink>
+              </p>
+            )}
+          </>
+        }
         className="rounded border border-edge p-2.5"
       />
       {/* Кнопка — всегда на виду: до неё было четыре экрана, и сколько даст престиж, узнавали прокруткой. */}

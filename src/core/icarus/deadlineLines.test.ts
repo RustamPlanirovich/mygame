@@ -84,25 +84,27 @@ describe('жила на исходе', () => {
       const line = pick(state, said, nowMs)!;
       expect(line.id).toBe('deposit_running_low');
       const fresh = freshSubjects(line, state, said);
-      return { text: line.dynamicText!(state, fresh), said: { ...said, ...Object.fromEntries(saidKeys(line, fresh).map((k) => [k, nowMs])) } };
+      return { fresh, text: line.dynamicText!(state, fresh), said: { ...said, ...Object.fromEntries(saidKeys(line, fresh).map((k) => [k, nowMs])) } };
     };
 
     it('назвал клетку — больше о ней молчит, хоть через час', () => {
       const first = speak(cells('3,3'), {}, NOW);
-      expect(first.text).toContain('клетка (3, 3) — 10 %');
+      expect(first.fresh).toEqual(['3,3']);
       expect(pick(cells('3,3'), first.said, NOW + 5 * HOUR)?.id).not.toBe('deposit_running_low');
     });
 
     it('кончается соседняя — говорит о ней одной', () => {
       const first = speak(cells('3,3'), {}, NOW);
       const second = speak(cells('3,3', '4,7'), first.said, NOW + HOUR);
-      expect(second.text).toContain('клетка (4, 7)');
-      expect(second.text).not.toContain('(3, 3)');
+      expect(second.fresh).toEqual(['4,7']);
+      expect(second.text).toMatch(/^Жила на исходе/);
     });
 
     it('сразу несколько — одной репликой', () => {
       const { text, said } = speak(cells('3,3', '4,7', '9,1'), {}, NOW);
-      expect(text).toMatch(/^Жилы на исходе: .*\(3, 3\).*\(4, 7\).*\(9, 1\)/);
+      expect(text).toMatch(/^Жилы на исходе: ([^;]+ — 10 %; ){2}[^;]+ — 10 %\./);
+      // Координат игрок нигде не видит — место показывает кнопка (bigplan 77).
+      expect(text).not.toMatch(/клетка|\d,/);
       expect(pick(cells('3,3', '4,7', '9,1'), said, NOW + HOUR)?.id).not.toBe('deposit_running_low');
     });
   });

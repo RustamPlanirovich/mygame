@@ -13,6 +13,7 @@ import { megastructureWaste } from '../../../core/systems/ecologyOutlook';
 import { baseOutputMeter } from '../../../core/systems/outputMeter';
 import { ActionButton, Meter } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
+import { PlaceLink } from '../PlaceLink';
 import { TechLink } from '../TechLink';
 import { MegastructureFunding } from './MegastructureFunding';
 
@@ -71,7 +72,12 @@ export function MegastructureCard({ id, now, openFunding }: { id: MegastructureI
       <p className="text-content-primary">
         {built ? 'Даёт' : 'Даст'}: {gives.join(', ')}.
       </p>
-      {waste && <p className={waste.bad ? 'text-warning' : 'text-content-muted'}>{waste.text}</p>}
+      {waste && (
+        <p className={waste.bad ? 'text-warning' : 'text-content-muted'}>
+          {waste.text}
+          {waste.bad && <> <PlaceLink target={{ to: 'section', section: 'power' }}>Чем очистить</PlaceLink></>}
+        </p>
+      )}
       {!built && <p className="text-content-secondary">За постройку: {rewardLabel(getMegastructureRewards(id))}</p>}
       <p className="text-content-muted">
         <IconText>{description}</IconText>

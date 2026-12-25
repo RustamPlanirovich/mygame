@@ -8,11 +8,12 @@
  */
 
 import { platformTitle } from '../i18n/label';
-import type { Notification } from '../gameTypes';
+import type { Notification, PlatformFuel } from '../gameTypes';
 import { plural } from '../i18n/plural';
 import { formatMultiplier } from '../math/format';
 import { waveVerdict } from './defenseAdvice';
 import type { PlatformThreat } from './platformDefense';
+import { fuelAdvice } from './platformFuel';
 import type { NextWave } from './waveForecast';
 
 export type WaveNotice = Pick<Notification, 'type' | 'title' | 'message' | 'section'>;
@@ -65,20 +66,33 @@ export function baseWaveNotice(
   };
 }
 
-/** Волна у платформы. Босс — редкость с добычей, о нём говорим и спокойно. */
+/**
+ * Волна у платформы. Босс — редкость с добычей, о нём говорим и спокойно. Совет — выполнимый: флот открывает глава 6, а
+ * станцию без топлива вторая такая же не заменит (bigplan 77).
+ */
 export function platformWaveNotice(
   threat: PlatformThreat,
-  { name, count, boss, turrets }: { name: string; count: number; boss: boolean; turrets: number },
+  { name, count, boss, turrets, fleetOpen, fuelOut }: {
+    name: string;
+    count: number;
+    boss: boolean;
+    turrets: number;
+    fleetOpen: boolean;
+    fuelOut: readonly PlatformFuel[];
+  },
 ): WaveNotice | null {
   const who = boss ? 'Босс' : `${count} ${plural(count, 'враг', 'врага', 'врагов')}`;
   if (threat.level === 'losing' || threat.level === 'undefended') {
     const seconds = Math.ceil(threat.secondsToDestruction ?? 0);
+    const ships = fleetOpen ? ' или отправьте корабли' : '';
     const advice =
       threat.level === 'losing'
-        ? 'Отправьте корабли или добавьте турели.'
-        : turrets > 0
-          ? 'Турели без энергии: поставьте электростанцию или отправьте корабли.'
-          : 'Стрелять нечем: поставьте турели или отправьте корабли.';
+        ? `Добавьте турели${ships}.`
+        : turrets === 0
+          ? `Стрелять нечем: поставьте турели${ships}.`
+          : fuelOut.length > 0
+            ? `Турели без энергии: у станций нет топлива. ${fuelAdvice(fuelOut)}`
+            : `Турели без энергии: поставьте на платформе электростанцию${ships}.`;
     return {
       type: 'attack',
       title: '⚔️ Платформа не удержится',

@@ -34,11 +34,12 @@ const platform = (ids: string[], amounts: Partial<Record<ResourceType, number>>)
 
 const run = (
   platforms: Array<ReturnType<typeof platform>>,
-  opts: { base?: Partial<Record<ResourceType, number>>; baseMax?: number; reserve?: number; gasoline?: number; dt?: number } = {},
+  opts: { base?: Partial<Record<ResourceType, number>>; baseMax?: number; reserve?: number; gasoline?: number; dt?: number; bringFuel?: boolean } = {},
 ) =>
   stepAutoTransport({
     platforms,
     buildingsById: CATALOG,
+    bringFuel: opts.bringFuel,
     base: (r) => ({ amount: D(opts.base?.[r] ?? 0), max: D(opts.baseMax ?? 1000) }),
     fuel: { reserve: D(opts.reserve ?? 100), liquidFuel: D(0), gasoline: D(opts.gasoline ?? 0) },
     dt: opts.dt ?? 1,
@@ -114,5 +115,47 @@ describe('топливо', () => {
     const step = run([platform(['refinery'], { gasoline: 100 })], { reserve: 0, gasoline: 5 });
     expect(sent(step)).toEqual({ gasoline: 10 });
     expect(step.fuelSpent.gasoline.toNumber()).toBeCloseTo(0.1, 9);
+  });
+});
+
+describe('топливо станциям обратным рейсом (bigplan 77)', () => {
+  const amount = (step: ReturnType<typeof run>, r: ResourceType, i = 0) => step.platforms[i].resources[r].amount.toNumber();
+
+  it('пустой бак наполняется с базы до половины и не выше; база теряет ровно столько же', () => {
+    const base = { natural_gas: 5000 };
+    let tank = 0;
+    for (let i = 0; i < 200; i++) {
+      const step = run([platform(['gas_plant'], { natural_gas: tank })], { base, bringFuel: true });
+      expect((step.taken.natural_gas ?? D(0)).toNumber()).toBeCloseTo(amount(step, 'natural_gas') - tank, 9);
+      tank = amount(step, 'natural_gas');
+    }
+    expect(tank).toBeGreaterThan(495);
+    expect(tank).toBeLessThanOrEqual(500);
+    // Бак полон наполовину: рейса нет, и топливо перевозок не горит.
+    expect(run([platform(['gas_plant'], { natural_gas: 500 })], { base, bringFuel: true }).fuelSpent.reserve.toNumber()).toBe(0);
+  });
+
+  it('выключено, нечего взять или нечем заплатить — ничего не едет', () => {
+    const dry = () => [platform(['gas_plant'], { natural_gas: 0 })];
+    expect(run(dry(), { base: { natural_gas: 5000 } }).taken).toEqual({});
+    expect(run(dry(), { base: { natural_gas: 0 }, bringFuel: true }).taken).toEqual({});
+    const broke = run(dry(), { base: { natural_gas: 5000 }, reserve: 0, bringFuel: true });
+    expect(broke.taken).toEqual({});
+    expect(broke.stalled).toBe(true);
+  });
+
+  it('сырьё заводов — не топливо: его возит игрок', () => {
+    expect(run([platform(['smelter'], { ore: 0, carbon: 0 })], { base: { ore: 900, carbon: 900 }, bringFuel: true }).taken).toEqual({});
+  });
+
+  it('бензин один и на рейс, и на станции: в минус склад базы не уходит', () => {
+    const plant = building('petrol_plant', { energy: 10 }, { gasoline: 0.5 });
+    CATALOG.set(plant.id, plant);
+    const dry = [platform(['petrol_plant'], { gasoline: 0 }), platform(['petrol_plant'], { gasoline: 0 })];
+    const step = run(dry, { base: { gasoline: 3 }, gasoline: 3, reserve: 0, bringFuel: true });
+    const gone = step.taken.gasoline!.add(step.fuelSpent.gasoline).toNumber();
+    expect(gone).toBeLessThanOrEqual(3);
+    expect(step.fuelSpent.gasoline.toNumber()).toBeGreaterThan(0);
+    expect(amount(step, 'gasoline') + amount(step, 'gasoline', 1)).toBeCloseTo(step.taken.gasoline!.toNumber(), 9);
   });
 });

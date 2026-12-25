@@ -46,8 +46,10 @@ import { grantTradeExperience } from './guild-progress.js';
 import { fetchMarketPrices } from './market-prices.js';
 import { countVipTurnover, initVipTables, readMarketPrice } from './market-vip.js';
 import { guildFeeDiscount, initGuildBoostTables } from './guild-boosts.js';
-import { addPlayerNameColumns, playerNameSql } from './player-names.js';
+import { addPlayerNameColumns, nameKey, playerNameSql } from './player-names.js';
 import { startMarketRetention, stopMarketRetention } from './market-retention.js';
+import { initNoticeTables, pushNotices } from './notices.js';
+import { initMarketNoticeColumns, markOrderSeen, tellOrderOwner, tellWaitingFills } from './market-notices.js';
 
 /**
  * МОДЕЛЬ КОМИССИИ (была несогласованной, теперь сходится до последнего знака)
@@ -326,6 +328,9 @@ export async function initMarketTables(rawPool) {
   // и первое сведение ордеров.
   await initVaultTables(pool);
   await initVaultOpsTable(pool);
+  // Сделка пишет уведомление хозяину заявки в той же транзакции: без этой таблицы не прошла бы сама сделка.
+  await initNoticeTables(pool);
+  await initMarketNoticeColumns(pool);
 
   /*
    * Эскроу-поля ордера.
@@ -710,8 +715,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       // строк сейфа (подробнее — в шапке server/market-vault.js).
       await acquireMarketLock(client);
 
+      const notices = [];
       const { newOrder, executedTrades } = await placeMarketOrder(client, {
-        playerId, type, resource, quantity, pricePerUnit,
+        playerId, type, resource, quantity, pricePerUnit, notices,
       });
 
       // Дочитываем ордер ТЕМ ЖЕ КЛИЕНТОМ И ДО COMMIT.
@@ -745,6 +751,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const updatedOrder = updatedOrderResult.rows[0];
 
       await client.query('COMMIT');
+      pushNotices(notices);
 
       /*
        * Уведомляем остальных игроков о новом ордере (bigplan.md, пункты 17, 24).
@@ -1077,6 +1084,28 @@ export function createMarketRoutes(app, pool, authMiddleware) {
   // ==========================================
 
   /**
+   * GET /api/market/orderbook — по каким товарам сейчас есть заявки и лучшие цены в них (bigplan 77).
+   *
+   * Товаров полсотни, а книга открывается на одном: биржа с заявками на четыре товара выглядела пустой.
+   */
+  app.get('/api/market/orderbook', async (_req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT resource, COUNT(*)::int AS orders,
+                trim_scale(MAX(price_per_unit) FILTER (WHERE order_type = 'buy'))::text AS bid,
+                trim_scale(MIN(price_per_unit) FILTER (WHERE order_type = 'sell'))::text AS ask
+           FROM market_orders
+          WHERE status IN ('open', 'partial') AND expires_at > NOW() AND quantity > quantity_filled
+          GROUP BY resource
+          ORDER BY orders DESC, resource`
+      );
+      res.json({ ok: true, resources: rows });
+    } catch (e) {
+      marketFailure(res, e, 'GET /api/market/orderbook', 'Не удалось загрузить список торгуемых товаров.');
+    }
+  });
+
+  /**
    * GET /api/market/orderbook/:resource - Книга ордеров для ресурса
    */
   app.get('/api/market/orderbook/:resource', async (req, res) => {
@@ -1153,6 +1182,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
   // as id="leaderboard" and returned 500 'invalid input syntax for type integer'.
   /**
    * GET /api/traders/leaderboard - Топ трейдеров
+   *
+   * Только те, кто торговал: строка заводится и при вступлении в гильдию, и таблица состояла из нулей (bigplan 77).
+   * `search` — часть имени в игре: из этого же списка выбирают, кому адресовать предложение.
    */
   app.get('/api/traders/leaderboard', async (req, res) => {
     try {
@@ -1161,6 +1193,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const offset = queryInt(req.query.offset, { min: 0, max: 100_000, fallback: 0 });
       
       const orderColumn = sortBy === 'trades' ? 'total_trades' : 'total_volume';
+      // По ключу имени, а не ILIKE: у базы с локалью C русские «К» и «к» — разные буквы.
+      const search = nameKey(String(req.query.search ?? '').replaceAll('\u0000', '').slice(0, 40));
+      const listed = `NOT u.service_account AND t.total_trades > 0 AND ($1::text = '' OR strpos(u.game_name_key, $1::text) > 0)`;
       
       const result = await pool.query(`
         SELECT 
@@ -1171,12 +1206,13 @@ export function createMarketRoutes(app, pool, authMiddleware) {
           g.tag as guild_tag
         FROM traders t
         LEFT JOIN guilds g ON t.guild_id = g.id
-        JOIN users u ON u.id = t.player_id AND NOT u.service_account
-        ORDER BY t.${orderColumn} DESC
-        LIMIT $1 OFFSET $2
-      `, [limit, offset]);
+        JOIN users u ON u.id = t.player_id
+        WHERE ${listed}
+        ORDER BY t.${orderColumn} DESC, t.player_id
+        LIMIT $2 OFFSET $3
+      `, [search, limit, offset]);
       
-      const countResult = await pool.query('SELECT COUNT(*) FROM traders t JOIN users u ON u.id = t.player_id WHERE NOT u.service_account');
+      const countResult = await pool.query(`SELECT COUNT(*) FROM traders t JOIN users u ON u.id = t.player_id WHERE ${listed}`, [search]);
       
       const traders = result.rows.map(row => {
         const isGuildLeader = row.leader_id && row.leader_id === row.player_id;
@@ -1482,6 +1518,7 @@ export async function runMarketMaintenance(pool) {
   let expiredCount = 0;
   let refundedOrders = 0;
   let settledTransactions = 0;
+  const notices = [];
   try {
     client = await beginTx(pool);
     await acquireMarketLock(client);
@@ -1492,6 +1529,8 @@ export async function runMarketMaintenance(pool) {
         RETURNING id`
     );
     expiredCount = expired.rowCount;
+    for (const { id } of expired.rows) notices.push(...(await tellOrderOwner(client, id)));
+    notices.push(...(await tellWaitingFills(client)));
 
     const stray = await client.query(
       `SELECT id, player_id, order_type, resource, status,
@@ -1527,6 +1566,7 @@ export async function runMarketMaintenance(pool) {
     throw e;
   }
   client.release();
+  pushNotices(notices);
 
   // Прямые предложения живут в модуле сейфа, но зачищаются тем же тиком.
   // ВАЖНО: соединение уже отдано в пул — второе одновременно мы не держим.
@@ -1683,8 +1723,10 @@ export async function closeOrderAndRefund(client, order, status) {
  *   - расчёт (списание из locked, зачисление в available, комиссия, журнал)
  *     происходит здесь же. Клиентская pending-строка создаётся уже 'applied'
  *     и служит только историей — двойного начисления быть не может.
+ *   - хозяин стоявшей заявки узнаёт об исполнении из уведомления: оно пишется здесь же, а
+ *     отправляется после COMMIT — записанное складывается в `notices` (market-notices.js).
  */
-async function matchOrder(client, takerOrder, playerId) {
+async function matchOrder(client, takerOrder, playerId, notices) {
   const executedTrades = [];
   const resource = takerOrder.resource;
   const takerIsBuy = takerOrder.order_type === 'buy';
@@ -1861,7 +1903,7 @@ async function matchOrder(client, takerOrder, playerId) {
      * ровно тот класс расхождений, от которого биржу здесь и защищали.
      */
     const participants = await client.query(
-      'SELECT ai_character FROM users WHERE id = ANY($1::int[]) AND service_account', [[buyerId, sellerId]]);
+      'SELECT id, ai_character FROM users WHERE id = ANY($1::int[]) AND service_account', [[buyerId, sellerId]]);
     if (participants.rowCount === 0) await grantTradeExperience(client, { buyerId, sellerId });
 
     // --- Ордера -------------------------------------------------------------
@@ -1884,6 +1926,7 @@ async function matchOrder(client, takerOrder, playerId) {
         escrow_credits: makerAfter.escrowCredits,
       });
     }
+    if (!participants.rows.some((r) => r.id === maker.player_id)) notices.push(...(await tellOrderOwner(client, maker.id)));
     takerEscrowResourceU = dbUnits(takerAfter.escrowResource);
     takerEscrowCreditsU = dbUnits(takerAfter.escrowCredits);
     takerStatus = takerAfter.status;
@@ -2038,9 +2081,10 @@ function parseOrderInput({ type, resource, quantity, pricePerUnit }) {
 /**
  * Общая постановка обеспеченного ордера. Вызывающий владеет транзакцией.
  * `organization` — служебный счёт: без паузы между ордерами, скидок и ранга; его срок — `durationMs`.
+ * `notices` — сюда складываются записанные уведомления хозяевам исполненных заявок: после COMMIT их ждёт pushNotices.
  */
 export async function placeMarketOrder(client, { playerId, type, resource, quantity, pricePerUnit,
-  organization = false, durationMs = 10 * 60 * 1000, now = Date.now() }) {
+  organization = false, durationMs = 10 * 60 * 1000, now = Date.now(), notices = [] }) {
   await acquireMarketLock(client);
   const { qtyU, priceU } = parseOrderInput({ type, resource, quantity, pricePerUnit });
 
@@ -2185,7 +2229,8 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
   );
 
   // Пытаемся сопоставить с существующими ордерами (расчёт — сразу и в сейфе)
-  const executedTrades = await matchOrder(client, newOrder, playerId);
+  const executedTrades = await matchOrder(client, newOrder, playerId, notices);
+  if (executedTrades.length > 0 && !organization) await markOrderSeen(client, newOrder.id);
 
   return { newOrder, executedTrades };
 }

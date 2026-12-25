@@ -14,25 +14,29 @@ import {
 } from '../../../features/gameStore';
 import { askDestruction } from '../../../features/confirmStore';
 import { selectBuildings } from '../../../features/mapNavigation';
-import { aggregateCultureEffects, countCultureBuildings } from '../../../core/constants/cultureBuildings';
+import { ruinRefundText } from '../../../features/ruins';
+import { aggregateCultureEffects, countCultureBuildings, isCultureBuilding } from '../../../core/constants/cultureBuildings';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
 import type { ResourceType } from '../../../core/gameTypes';
 import { depositLabel } from '../../../core/i18n/label';
-import { D, formatNumber, formatPercent } from '../../../core/math/format';
+import { D, formatMultiplier, formatNumber, formatPercent, formatTime } from '../../../core/math/format';
 import { activeGridOf } from '../../../core/systems/activeGrid';
 import { baseCapsMultiplier, energyStorageFrom } from '../../../core/systems/baseStorage';
 import { downgradeRefund } from '../../../core/systems/baseStock';
 import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/buildingRules';
 import { baseTileProblem, type RosterProblem } from '../../../core/systems/buildingRoster';
 import { capacityText, cultureText, currencyText, defenseText, outputText } from '../../../core/systems/buildingOutput';
-import { demolishMessage, downgradeMessage, formatRefund, formatRefundRange } from '../../../core/systems/confirmTexts';
+import { demolishMessage, downgradeMessage, formatRefund } from '../../../core/systems/confirmTexts';
 import { jobProgress } from '../../../core/systems/construction';
-import { defenseGridOf } from '../../../core/systems/defensePlacement';
+import { PASSPORT_FORCE, defenseForce, passportGap } from '../../../core/systems/defenseForce';
+import { strayBuildingText } from '../../../core/systems/defensePlacement';
 import { planDemolition } from '../../../core/systems/demolition';
+import { depositSeconds } from '../../../core/systems/depositLife';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { hullOutputMultiplier } from '../../../core/systems/hullPenalty';
+import { baseEffectsOf } from '../../../core/systems/mapBonuses';
 import { baseOutputMeter } from '../../../core/systems/outputMeter';
 import { storageBuildingFor } from '../../../core/systems/priceWait';
 import { isStorageBuilding } from '../../../core/systems/storageNetwork';
@@ -44,6 +48,7 @@ import { ratesText, tileRates, type TileRates } from '../../../core/systems/tile
 import { Fold, Meter } from '../../ui';
 import { IconText } from '../../ui/icons';
 import { ProblemText } from '../building/ProblemText';
+import { VeinNext } from '../building/VeinNext';
 import { PlaceLink } from '../PlaceLink';
 import { EvolutionBlock } from './EvolutionBlock';
 import { FlowFold } from './FlowFold';
@@ -101,6 +106,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
   const hull = useGameStore((s) => hullOutputMultiplier(s.combat));
   // Лаборатории, фермы и культура: какую часть своего они отдают при такой энергосети.
   const supportWork = useGameStore((s) => s.energyFlow.work[buildingId]);
+  // Культура и очки культурных зданий растут и падают со счастьем (шаг множит их сам); у прочих — null.
+  const cultureIncome = useGameStore((s) => (isCultureBuilding(buildingId) ? s.culture.happiness.productivityMultiplier : null));
   const energyFlow = useGameStore((s) => (platformId ? 0 : (s.energyFlow.tiles[tileKey] ?? 0)));
   const tileBuffer = useGameStore((s) => s.grid.buffers[tileKey]);
   // Настройки клеток есть только у базы: на платформе тот же ключ указывал бы на чужое здание.
@@ -148,15 +155,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     selectTile(coord);
   };
   /** Что вернёт разбор руины. Долю бросает кубик при нажатии, поэтому сумма — от и до (bigplan 73). */
-  const ruinRefund = useMemo(() => {
-    if (!isRuined) return null;
-    const state = useGameStore.getState();
-    const plan = (ruinRefundRate: number) => planDemolition(
-      [tileKey], activeGridOf(state).grid.tiles, state.buildings, demolitionCostOf,
-      { ...demolitionOptionsOf(state), ruinRefundRate },
-    );
-    return formatRefundRange(plan(RUIN_REFUND_MIN), plan(RUIN_REFUND_MAX));
-  }, [isRuined, tileKey]);
+  const ruinRefund = useMemo(() => (isRuined ? ruinRefundText([tileKey]) : null), [isRuined, tileKey]);
 
   // Кредиты не вернутся — спрашиваем: уровень за триллионы снимался одним нажатием (bigplan 73).
   const askDowngrade = async () => {
@@ -235,24 +234,44 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     ].filter(Boolean);
     return parts.length > 0 ? parts.join(', ') : null;
   };
-  const defense = defenseText(building);
-  const gives = givesAt(level) ?? defense ?? cultureText(buildingId);
+  // Сила в бою, а не паспорт: исследования и Ядро умножают турель втрое (bigplan 77).
+  const platform = platformId ? state.galaxies.platforms.find((p) => p.id === platformId) ?? null : null;
+  const force = building.combat || building.defense ? defenseForce(building, state, platform) : PASSPORT_FORCE;
+  const defense = defenseText(building, force);
+  const defenseGap = passportGap(building, force);
+  const gives = givesAt(level) ?? defense ?? cultureText(buildingId, (cultureIncome ?? 1) * (supportWork ?? 1));
 
   /*
    * Эффективность — доля паспортной выработки, которую клетка получает от условий (tileConditions.ts).
    * Нехватку сырья сюда не подмешиваем: о ней говорит строка состояния. Только для главной базы.
    */
+  const produced = Object.keys(building.production ?? {}) as ResourceType[];
+  // Для смешанных зданий берём не энергию: к ней половина множителей не применяется.
+  const mainOutput = produced.find((r) => r !== 'energy') ?? produced[0];
+  /** Во сколько раз больше паспорта уровня выпускает здание. Станцию с собственным расходом не сравнить: её вклад — уже за вычетом. */
+  const actual = (() => {
+    const passport = D(mainOutput ? building.production[mainOutput] ?? 0 : 0).toNumber() * level;
+    if (!(passport > 0)) return undefined;
+    if (mainOutput !== 'energy') return (rates.output.find((r) => r.resource === mainOutput)?.rate.toNumber() ?? 0) / passport;
+    return building.consumption?.energy?.gt(0) || building.energyConsumption?.gt(0) ? undefined : energyFlow / passport;
+  })();
   const efficiency = useMemo(() => {
     if (platformId || !placement) return null;
-    const produced = Object.keys(building.production ?? {}) as ResourceType[];
-    if (produced.length === 0) {
+    if (!mainOutput) {
       // Очки, влияние и кредиты корпус не режет: они идут мимо выпуска заводов.
-      if (supportWork === undefined) return null;
-      return { total: supportWork, factors: supportWork < 0.995 ? [{ label: 'энергосеть', value: supportWork }] : [] };
+      if (supportWork === undefined && cultureIncome === null) return null;
+      const factors = [
+        { label: 'энергосеть', value: supportWork ?? 1 },
+        { label: 'счастье', value: cultureIncome ?? 1 },
+      ];
+      return {
+        boost: 1,
+        total: factors.reduce((total, { value }) => total * value, 1),
+        factors: factors.filter(({ value }) => Math.abs(value - 1) >= 0.005),
+      };
     }
     return tileConditions({
-      // Для смешанных зданий берём не энергию: к ней половина множителей не применяется.
-      resource: produced.find((r) => r !== 'energy') ?? produced[0],
+      resource: mainOutput,
       mode: BUILDING_MODES[settings?.mode ?? 'normal'] ?? BUILDING_MODES.normal,
       energyEfficiency,
       pollutionEfficiency,
@@ -261,17 +280,21 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       culture: cultureProductivity,
       happiness: happinessProduction,
       hull,
+      actual,
     });
-  }, [platformId, placement, building.production, building.proximityMultiplier, settings?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, hull]);
+  }, [platformId, placement, mainOutput, actual, building.proximityMultiplier, settings?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, cultureIncome, hull]);
 
-  // На какой сетке работает эта оборона, если стоит не на ней; null — всё на месте.
-  const onlyGrid = defenseGridOf(buildingId);
-  const wrongGrid = onlyGrid && onlyGrid !== (platformId ? 'platform' : 'base') ? onlyGrid : null;
+  // Поставить здание на чужую сетку больше нельзя, но в старых сейвах такие остались (bigplan 52, 77).
+  const wrongGrid = strayBuildingText(buildingId, platformId ? 'platform' : 'base');
   const sameKeys = useMemo(
     () => Object.keys(grid.tiles).filter((k) => grid.tiles[k] === buildingId),
     [grid.tiles, buildingId],
   );
   const nearest = placement?.power.nearest;
+  const ownDeposit = requiredDepositForBuilding(buildingId);
+  const lifeSeconds = platformId || isRuined
+    ? null
+    : depositSeconds(grid, building, tileKey, baseOutputMeter, baseEffectsOf(state.maps.currentMapId, state.proceduralGalaxies.galaxies));
   const works = !activeJob && !isDisabled && !isRuined && !problem;
   // Стоящее здание платит сети крохи и рывками: рядом с «берёт 18.6 руды» они выглядели бы его расходом.
   const draw = works && !platformId ? D(-energyFlow) : D(building.consumption?.energy ?? 0).mul(level);
@@ -289,6 +312,11 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
           <button type="button" className="btn btn-primary btn-block hud-touch" onClick={() => void demolish()}>
             Разобрать{ruinRefund && ` · вернётся ${ruinRefund}`}
           </button>
+          {ownDeposit && !platformId && (
+            <Hint>
+              <VeinNext deposit={ownDeposit} buildingId={buildingId} />
+            </Hint>
+          )}
         </>
       );
     }
@@ -313,12 +341,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       return (
         <>
           <StatusLine tone="bad">Здесь не действует</StatusLine>
-          {/* Поставить её так больше нельзя, но в старых сейвах она осталась (bigplan 52). */}
-          <Hint>
-            {wrongGrid === 'platform'
-              ? 'Это оборона орбитальной платформы: бой базы её не учитывает. Снесите и поставьте на платформе.'
-              : 'Это оборона главной базы: бой платформы её не учитывает. Снесите и поставьте на базе.'}
-          </Hint>
+          <Hint>{wrongGrid}</Hint>
         </>
       );
     }
@@ -334,7 +357,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       return (
         <>
           <StatusLine tone="bad">
-            Стоит: <ProblemText problem={problem} onPlatform={false} withAdvice />
+            Стоит: <ProblemText problem={problem} onPlatform={false} withAdvice spot={{ key: tileKey, name: building.name }} />
           </StatusLine>
           {problem.kind === 'unpowered' && (
             <Hint>
@@ -356,7 +379,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
         </>
       );
     }
-    if (platformTileState) {
+    // «Вспомогательное здание» про турель — ничего не сказать: ей, как и на базе, — «Готово к бою» и сила (bigplan 77).
+    if (platformTileState && !(platformTileState === 'support' && defense)) {
       // Причину простоя на платформе называет её собственный тик (bigplan 45).
       return (
         <>
@@ -374,6 +398,12 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
           {stands ? `Стоит: ${cut?.label ?? 'условия'} ${formatPercent(cut?.value ?? 0, 0)}` : defense && !givesAt(level) ? 'Готово к бою' : 'Работает'}
           {gives && <span className="font-normal text-content-secondary"> · {gives}</span>}
         </StatusLine>
+        {defenseGap && (
+          <Hint>
+            По паспорту — {defenseGap}; остальное дают{' '}
+            {platformId ? 'радары и военные политики' : 'исследования, Ядро, артефакты, политики и соседство'}.
+          </Hint>
+        )}
         {weak && !stands && cut && (
           <Hint>
             Вполсилы: {cut.label} {formatPercent(cut.value, 0)}.
@@ -408,7 +438,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
         Остаток жилы: по нему видно, когда искать новое место. Только у добытчика: складу на той же клетке
         жила безразлична, а совет про «следующую шахту» он показывал тоже (bigplan 71).
       */}
-      {depositInfo && deposit && !isRuined && requiredDepositForBuilding(buildingId) && (
+      {depositInfo && deposit && !isRuined && ownDeposit && (
         <section className="space-y-1 text-[12px]">
           <p className="flex justify-between gap-2 text-content-secondary">
             <span>Жила «{depositLabel(deposit)}»</span>
@@ -416,12 +446,15 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
               осталось {formatNumber(D(depositInfo.left))} из {formatNumber(D(depositInfo.total))}
             </span>
           </p>
+          {/* Время, а не только штуки: делить 75.11K на 6.02/с игрок не обязан (bigplan 77). */}
+          {lifeSeconds !== null && <p className="text-content-muted">При такой добыче хватит на {formatTime(lifeSeconds)}.</p>}
           <Meter value={depositInfo.ratio} tone={depositInfo.ratio < 0.15 ? 'danger' : depositInfo.ratio < 0.4 ? 'warning' : 'accent'} />
           {depositInfo.ratio < 0.15 && <p className="text-warning">Почти выработана: присмотрите место под следующий добытчик.</p>}
         </section>
       )}
 
-      {!isRuined && !activeJob && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
+      {/* Здание, которое здесь не действует, улучшать незачем: «ур. 2 → Влияние 0.40/с» обещало бы то, чего не будет. */}
+      {!isRuined && !activeJob && !wrongGrid && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
 
       {sameKeys.length > 1 && (
         <button type="button" className="btn btn-block hud-touch" onClick={() => selectBuildings(sameKeys)}>
@@ -446,9 +479,18 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
                   <span className={`tabular-nums ${f.value < 1 ? 'text-warning' : 'text-accent'}`}>{formatPercent(f.value, 0)}</span>
                 </p>
               ))}
+              {efficiency.boost !== 1 && (
+                <p className="flex justify-between gap-2 border-t border-edge-subtle pt-1">
+                  <span>и отдельно — Ядро, рой, исследования, престиж</span>
+                  <span className="tabular-nums text-content-primary">{formatMultiplier(efficiency.boost)}</span>
+                </p>
+              )}
               <p className="text-content-muted">
                 {efficiency.factors.length === 0 && 'Ничто не срезает выпуск. '}
-                Доля паспортной выработки; нехватка сырья сюда не входит. Что рядом мешает и помогает —{' '}
+                {efficiency.boost !== 1
+                  ? `Вместе — ${formatPercent(efficiency.total * efficiency.boost, 0)} от паспорта уровня. `
+                  : 'Доля от паспорта уровня. '}
+                Нехватка сырья сюда не входит. Что рядом мешает и помогает —{' '}
                 <button type="button" className="place-link" onClick={onOpenNeighborhood}>
                   Соседство<span aria-hidden="true"> ▸</span>
                 </button>
@@ -458,7 +500,13 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
         )}
         {/* Что лежит на складе и кто сюда возит (bigplan 48). Только база: у платформы склад свой. */}
         {placement && isStorageBuilding(building) && <StorageContents ctx={ctx} placement={placement} />}
-        <FlowFold ctx={ctx} placement={placement} rates={rates} />
+        <FlowFold
+          ctx={ctx}
+          placement={placement}
+          rates={rates}
+          idle={!works || (platformTileState !== null && platformTileState !== 'working' && platformTileState !== 'support')}
+          modeEnergy={BUILDING_MODES[settings?.mode ?? 'normal']?.energyMultiplier ?? 1}
+        />
         <EvolutionBlock ctx={ctx} />
         <Fold title="Описание">
           <div className="space-y-1 text-[12px] leading-snug text-content-secondary">

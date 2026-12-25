@@ -32,7 +32,8 @@ export function researchLeft(tech: Technology, known: Known): number {
 export type BuildingLock =
   | { kind: 'technology'; technology: Technology; left: number }
   | { kind: 'culture'; level: number }
-  | { kind: 'blueprint'; blueprint: QuantumBlueprint };
+  /** `then` — технология, которая понадобится и после покупки: одна преграда из двух обманывала (bigplan 77). */
+  | { kind: 'blueprint'; blueprint: QuantumBlueprint; then?: { technology: Technology; left: number } };
 
 export function buildingLock(
   buildingId: string,
@@ -45,8 +46,9 @@ export function buildingLock(
   const blueprint = [blueprintForBuilding(buildingId), technology ? blueprintForTechnology(technology.id) : undefined].find(
     (bp) => bp && !owns(bp),
   );
-  if (blueprint) return { kind: 'blueprint', blueprint };
-  if (technology) return { kind: 'technology', technology, left: researchLeft(technology, technologies) };
+  const research = technology ? { technology, left: researchLeft(technology, technologies) } : null;
+  if (blueprint) return { kind: 'blueprint', blueprint, ...(research && { then: research }) };
+  if (research) return { kind: 'technology', ...research };
   const level = isCultureBuilding(buildingId)
     ? (getCultureBuilding(buildingId as CultureBuildingType)?.requiredCultureLevel ?? 1)
     : 0;

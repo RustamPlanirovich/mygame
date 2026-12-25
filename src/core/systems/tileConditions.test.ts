@@ -18,12 +18,20 @@ describe('условия клетки (bigplan 71)', () => {
     expect(steel.factors).toEqual([{ label: 'корпус базы', value: hull }]);
     // Штраф корпуса — на весь шаг: электростанции он режет тоже, а загрязнение — нет.
     expect(tileConditions(input({ resource: 'energy', hull, pollutionEfficiency: 0.5 }))).toEqual({
-      total: hull, factors: [{ label: 'корпус базы', value: hull }],
+      total: hull, boost: 1, factors: [{ label: 'корпус базы', value: hull }],
     });
   });
 
   it('целый корпус и норма во всём — сто процентов без единой причины', () => {
     expect(hullOutputMultiplier({ baseHp: D(100), baseMaxHp: D(100) })).toBe(1);
     expect(tileConditions(input({ pollutionEfficiency: 0.9995 })).factors).toEqual([]);
+  });
+
+  it('общие ускорения названы отдельно: условия на 69 %, а выпуск 80 % паспорта (bigplan 77)', () => {
+    const { total, boost } = tileConditions(input({ resource: 'energy', hull: 0.58, proximity: 1.18, actual: 0.8 }));
+    expect(total).toBeCloseTo(0.6844, 4);
+    expect(total * boost).toBeCloseTo(0.8, 9);
+    // Ставка не известна, здание стоит или разница в пределах замера — ускорения нет.
+    for (const actual of [undefined, 0, 1.01]) expect(tileConditions(input({ actual })).boost).toBe(1);
   });
 });

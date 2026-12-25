@@ -8,19 +8,22 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { demolitionCostOf, demolitionOptionsOf, useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { isBuildingDisableable } from '../../core/constants/buildingCategories';
 import type { GridCoord, ResourceType } from '../../core/gameTypes';
+import { BUILDING_MODES, type BuildingMode } from '../../core/gameTypes.buildings';
 import { plural } from '../../core/i18n/plural';
-import { D, formatTime } from '../../core/math/format';
+import { D, formatNumber, formatTime } from '../../core/math/format';
+import { countModes, hasWorkMode } from '../../core/systems/bulkSettings';
 import { bulkSkipNote, bulkUpgradeLabel, cannotStopNote } from '../../core/systems/bulkTexts';
 import { formatRefundRange } from '../../core/systems/confirmTexts';
 import { planDemolition } from '../../core/systems/demolition';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../core/systems/deposits';
 import { shortageOf } from '../../core/systems/placement';
 import { shortageNote } from '../../core/systems/priceWait';
+import { upgradePause } from '../../core/systems/upgradePause';
 import { planBulkUpgrade, type BulkUpgradePlan } from '../../core/systems/upgradePlan';
 import { useBackLayer } from '../../hooks/useBackLayer';
 import { usePanelFullscreen } from '../../hooks/usePanelFullscreen';
@@ -70,6 +73,69 @@ function UpgradeCost({ steps, plan }: { steps: number; plan: BulkUpgradePlan }) 
   );
 }
 
+/** Простой на время работы — до нажатия: о восьми генераторах, вставших разом, узнавали уже без тока (bigplan 77). */
+function PauseNote({ plan, onPlatform }: { plan: BulkUpgradePlan; onPlatform: boolean }) {
+  const flows = useGameStore((s) => s.energyFlow.tiles);
+  if (plan.items.length === 0) return null;
+  // Вклад клеток известен только у базы: на платформе под теми же координатами — другие здания.
+  const { energy, blackout } = upgradePause(onPlatform ? {} : flows, plan.items.map((item) => item.key));
+  if (blackout) {
+    return <p className="text-warning">Встанут все источники энергии сразу — на это время выработки не будет.</p>;
+  }
+  return (
+    <p className="text-content-muted">
+      На это время выпуск встанет{energy > 0 && ` (−${formatNumber(energy)} ⚡/с)`}.
+    </p>
+  );
+}
+
+const MODE_PRICE = [
+  { mode: BUILDING_MODES.overclock, mood: 'ниже' },
+  { mode: BUILDING_MODES.economy, mood: 'выше' },
+];
+
+/**
+ * Режим сразу всем выделенным (bigplan 77): в «Настройках» клетки это три нажатия на каждое здание. На кнопке —
+ * сколько зданий в этом режиме уже: по ней видно и что стоит сейчас, и что ещё не переключено.
+ */
+function ModeRow({ keys, onPick }: { keys: string[]; onPick: (mode: BuildingMode) => void }) {
+  const grid = useGameStore((s) => s.grid);
+  const count = countModes(grid, keys);
+  return (
+    <div className="space-y-1.5 border-t border-edge-subtle pt-1.5">
+      <div role="group" aria-label="Режим работы выделенных зданий" className="grid grid-cols-3 gap-1.5">
+        {Object.values(BUILDING_MODES).map((mode) => {
+          const all = count[mode.id] === keys.length;
+          return (
+            <button
+              key={mode.id}
+              type="button"
+              aria-pressed={all}
+              onClick={() => onPick(mode.id)}
+              className={`${BUTTON} flex-col gap-0 whitespace-nowrap ${all ? 'btn-primary' : ''}`}
+            >
+              <span>
+                {mode.name}
+                {count[mode.id] > 0 && !all && <span className="tabular-nums"> · {count[mode.id]}</span>}
+              </span>
+              <span className={`text-[11px] font-normal ${all ? '' : 'text-content-muted'}`}>
+                выпуск {percent(mode.productionMultiplier)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-content-muted">
+        {MODE_PRICE.map(({ mode, mood }) => (
+          <span key={mode.id} className="block">
+            «{mode.name}»: сырьё {percent(mode.consumptionMultiplier)}, энергия {percent(mode.energyMultiplier)}, счастье {mood}.
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
 export function SelectionActionBar() {
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const clearSelectedTiles = useUiStore((s) => s.clearSelectedTiles);
@@ -86,10 +152,15 @@ export function SelectionActionBar() {
   const removeBuildingsAt = useGameStore((s) => s.removeBuildingsAt);
   const setBuildingsDisabled = useGameStore((s) => s.setBuildingsDisabled);
   const upgradeBuildingsAt = useGameStore((s) => s.upgradeBuildingsAt);
+  const setBuildingsMode = useGameStore((s) => s.setBuildingsMode);
 
   const [confirming, setConfirming] = useState(false);
+  const [modesOpen, setModesOpen] = useState(false);
   // Вопрос относился к прежнему набору: снятое Esc выделение оставляло его висеть для следующего.
-  useEffect(() => setConfirming(false), [selectedTiles]);
+  useEffect(() => {
+    setConfirming(false);
+    setModesOpen(false);
+  }, [selectedTiles]);
 
   // Выделение — просто координаты: на другой сетке под ними стоят другие здания.
   const lastPlatformId = useRef(platformId);
@@ -135,6 +206,8 @@ export function SelectionActionBar() {
   const stoppable = built.filter((k) => isBuildingDisableable(tiles[k]));
   const anyEnabled = stoppable.some((k) => !tileDisabled?.[k]);
   const anyDisabled = stoppable.some((k) => tileDisabled?.[k]);
+  // Режим платформа не читает: её здания работают без настроек клетки.
+  const moded = platformId ? [] : built.filter((k) => hasWorkMode(tiles[k]));
   const coords = (keys: string[]) => keys.map(keyToCoord);
   const evolved = plan.keys.filter((k) => (tileEvolutionLevels?.[k] ?? 0) > 0).length;
   const refund = formatRefundRange(plan, most);
@@ -228,6 +301,17 @@ export function SelectionActionBar() {
                       Включить
                     </button>
                   )}
+                  {moded.length > 0 && (
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      aria-expanded={modesOpen}
+                      onClick={() => setModesOpen(!modesOpen)}
+                    >
+                      Режим
+                      <ChevronDown size={14} className={`ml-0.5 inline transition-transform ${modesOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`${BUTTON} btn-danger ml-auto md:ml-4`}
@@ -238,8 +322,10 @@ export function SelectionActionBar() {
                   </button>
                 </div>
               </div>
+              {modesOpen && moded.length > 0 && <ModeRow keys={moded} onPick={(mode) => setBuildingsMode(moded, mode)} />}
               <UpgradeCost steps={1} plan={one} />
               <UpgradeCost steps={5} plan={five} />
+              <PauseNote plan={one} onPlatform={platformId !== null} />
               {notes.length > 0 && <p className="text-content-muted">{notes.join('. ')}.</p>}
             </>
           )}

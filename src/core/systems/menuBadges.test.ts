@@ -11,7 +11,7 @@ import { menuBadges, menuTotal } from './menuBadges';
 
 const S = () => useGameStore.getState();
 const set = (patch: (s: GameState) => Partial<GameState>) => useGameStore.setState(patch(S()));
-const none = { chat: 0, contact: 0, plans: 0 };
+const none = { chat: 0, contact: 0, plans: 0, finance: 0 };
 const unlock = (prestigeCount: number) =>
   set((s) => ({
     prestige: { ...s.prestige, prestigeCount },
@@ -44,6 +44,12 @@ describe('счётчики меню', () => {
     expect(menuBadges(S(), none).quests).toBeUndefined();
     unlock(0);
     expect(menuBadges(S(), none).quests).toBe(1);
+  });
+
+  it('заём у срока зовёт в «Финансы», но не в закрытые', () => {
+    expect(menuBadges(S(), { ...none, finance: 1 }).finance).toBeUndefined();
+    unlock(3);
+    expect(menuBadges(S(), { ...none, finance: 1 }).finance).toBe(1);
   });
 
   it('контракт считается, только когда всё нужное лежит на складе базы', () => {
@@ -109,7 +115,7 @@ describe('счётчики меню', () => {
       // «Журнал» открывается с первой репликой ИКАРа.
       icarus: { ...s.icarus, log: [{ id: 'l' }] as unknown as GameState['icarus']['log'] },
     }));
-    const badges = menuBadges(S(), { chat: 7, contact: 1, plans: 2 });
+    const badges = menuBadges(S(), { ...none, chat: 7, contact: 1, plans: 2 });
     expect(badges).toMatchObject({ chat: 7, contact: 1, archive: 1 });
     expect(menuTotal(badges)).toBe(2);
   });

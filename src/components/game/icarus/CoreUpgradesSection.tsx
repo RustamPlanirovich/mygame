@@ -25,7 +25,6 @@ const ORDER: UpgradeId[] = [
   'logistics_bandwidth',
   'storage_caps',
   'trade_margin',
-  'combat_protocols',
   'sector_expansion',
 ];
 
@@ -50,13 +49,14 @@ export function CoreUpgradesSection() {
   return (
     <div className="space-y-1.5">
       {ORDER.map((id) => (
-        <Row key={id} id={id} />
+        <CoreUpgradeRow key={id} id={id} />
       ))}
     </div>
   );
 }
 
-function Row({ id }: { id: UpgradeId }) {
+/** Одна строка улучшения «Ядра». «Протоколы Обороны» показывает вкладка «Оборона»: они про турели и щит (bigplan 77). */
+export function CoreUpgradeRow({ id }: { id: UpgradeId }) {
   const levels = useGameStore((s) => s.research.levels);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const { name, maxLevel } = UPGRADE_DEFS[id];

@@ -3,16 +3,20 @@
  *
  * Раньше над вкладками стояли «Ликвидные активы» и «Сбережения», сейфа не было вовсе, а чтобы сложить свои деньги,
  * нужно было обойти четыре вкладки. Названное здесь нажимается: вклад, вложения и долг ведут на свои вкладки,
- * касса, счёт и сейф открывают перевод.
+ * касса, счёт и сейф открывают перевод. Нажали на счёт или сейф — кладём В НЕГО из кассы: туда деньги и нужны, а
+ * перевод ИЗ пустого сейфа приходилось переставлять руками (bigplan 77).
  */
 import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useAdvisorStore } from '../../../features/advisorStore';
+import { useAnalyticsStore } from '../../../features/analyticsStore';
 import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { useUiStore } from '../../../features/uiStore';
 import { D, formatNumber } from '../../../core/math/format';
 import { MONEY_PLACE_LABEL, type MoneyPlace } from '../../../core/systems/moneyTransfer';
+import { useSectionOpen } from '../../../hooks/useSectionOpen';
+import { cashChange } from '../../../utils/analyticsHelpers';
 import { outstandingDebt } from '../../../utils/loanCalculator';
 
 function Cell({
@@ -37,10 +41,11 @@ function Cell({
       title={title}
       className="hud-touch min-w-0 rounded border border-transparent px-1.5 py-1 text-left hover:border-edge-strong"
     >
-      <span className="block truncate text-xs text-content-muted">{label}</span>
+      <span className="block truncate text-xs text-content-muted">{label} ▸</span>
       <span className={`block truncate font-mono text-sm font-semibold tabular-nums ${tone}`}>
         {value}
-        {note && <span className="ml-1 text-xs font-normal text-accent">{note}</span>}
+        {/* На телефоне — своей строкой: «+3.64…» не говорило ничего. */}
+        {note && <span className="block text-xs font-normal text-accent sm:ml-1 sm:inline">{note}</span>}
       </span>
     </button>
   );
@@ -59,6 +64,10 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
   const vaultLocked = useMarketStore((s) => s.vaultCredits.locked);
   const playerLoans = useAdvisorStore((s) => s.myLoansAsBorrower);
   const setFinanceTab = useUiStore((s) => s.setFinanceTab);
+  const creditsHistory = useAnalyticsStore((s) => s.creditsHistory);
+  const openAnalytics = useUiStore((s) => s.openAnalytics);
+  const analyticsOpen = useSectionOpen('analytics');
+  const change = analyticsOpen ? cashChange(creditsHistory, cash) : null;
 
   // Просроченный и не погашенный заём — тоже долг: в «Всего» он вычтен.
   const debt = playerLoans
@@ -70,15 +79,16 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
 
   return (
     <div className="border-b border-edge px-1.5 py-1.5">
-      <div className="grid grid-cols-3 gap-x-1">
+      {/* По верхнему краю: у «Вложено» на телефоне третья строка, и соседи сползали вниз. */}
+      <div className="grid grid-cols-3 items-start gap-x-1">
         <Cell label={MONEY_PLACE_LABEL.cash} value={money(cash)} title="Перевести из кассы базы" onClick={() => onTransfer('cash', 'account')} />
-        <Cell label={MONEY_PLACE_LABEL.account} value={money(account)} title="Перевести со счёта в банке" onClick={() => onTransfer('account', 'cash')} />
+        <Cell label={MONEY_PLACE_LABEL.account} value={money(account)} title="Положить на счёт в банке" onClick={() => onTransfer('cash', 'account')} />
         <Cell label={MONEY_PLACE_LABEL.savings} value={money(savings)} title="Открыть вклад" onClick={() => setFinanceTab('savings')} />
         <Cell
           label={MONEY_PLACE_LABEL.vault}
           value={vaultKnown ? money(vaultFree) : '…'}
-          title={locked.gt(0) ? `Свободно. Ещё ${money(locked)} ₡ держат ваши заявки и залоги` : 'Перевести из сейфа биржи'}
-          onClick={() => onTransfer('vault', 'cash')}
+          title={locked.gt(0) ? `Свободно. Ещё ${money(locked)} ₡ держат ваши заявки и залоги` : 'Положить в сейф биржи'}
+          onClick={() => onTransfer('cash', 'vault')}
         />
         <Cell
           label="Вложено"
@@ -102,6 +112,21 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
             {money(netWorth)} ₡
           </span>
         </span>
+        {change && (
+          <button
+            type="button"
+            className="hud-touch min-w-0 truncate text-xs text-content-muted hover:text-content-primary"
+            title="Кредиты по времени — в «Аналитике»"
+            onClick={() => openAnalytics('credits')}
+          >
+            касса за {change.period}{' '}
+            <span className={`font-mono tabular-nums ${change.delta.lt(0) ? 'text-danger' : 'text-accent'}`}>
+              {change.delta.gt(0) ? '+' : ''}
+              {money(change.delta)} ₡
+            </span>{' '}
+            ▸
+          </button>
+        )}
         <button type="button" className="btn hud-touch shrink-0 text-xs" onClick={() => onTransfer('cash', 'account')}>
           Перевести
         </button>

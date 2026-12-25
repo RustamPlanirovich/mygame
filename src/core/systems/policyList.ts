@@ -35,10 +35,15 @@ export interface PolicyList {
   later: PolicyRow[];
 }
 
+/**
+ * `kept` — включённые только что, пока открыта вкладка (bigplan 77). Из «Доступных» они исчезали сразу, и под курсор
+ * вставало «Включить» следующей: второе касание тратило влияние на чужую политику.
+ */
 export function policyList(
   tab: PolicyTab,
   technologies: Record<string, boolean>,
   activePolicies: readonly PolicyId[],
+  kept: readonly PolicyId[] = [],
 ): PolicyList {
   const rows = Object.values(POLICIES)
     .filter((policy) => tab === 'available' || policy.category === tab)
@@ -50,7 +55,7 @@ export function policyList(
     .sort((a, b) => a.policy.influenceCost - b.policy.influenceCost);
   return {
     // Включённые стоят строками над списком — повторять их среди доступных незачем, в своей категории они есть.
-    open: rows.filter((row) => row.missing.length === 0 && !(tab === 'available' && row.active)),
+    open: rows.filter((row) => row.missing.length === 0 && !(tab === 'available' && row.active && !kept.includes(row.policy.id))),
     later: rows.filter((row) => row.missing.length > 0),
   };
 }

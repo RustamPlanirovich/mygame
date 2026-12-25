@@ -10,6 +10,7 @@ import type {
   TradeHistoryResponse,
   MarketPricesResponse,
   OrderBookResponse,
+  TradedGoodsResponse,
   TraderProfileResponse,
   TraderLeaderboardResponse,
   GuildResponse,
@@ -245,6 +246,12 @@ export async function getOrderBook(
   return response.json();
 }
 
+/** По каким товарам сейчас есть заявки. */
+export async function getTradedGoods(): Promise<TradedGoodsResponse> {
+  const response = await fetch(`${API_URL}/api/market/orderbook`);
+  return parseJson<TradedGoodsResponse>(response, 'Не удалось загрузить список торгуемых товаров');
+}
+
 // ==========================================
 // ТРЕЙДЕРЫ
 // ==========================================
@@ -271,6 +278,13 @@ export async function getTraderLeaderboard(
     `${API_URL}/api/traders/leaderboard?limit=${limit}&offset=${offset}&sortBy=${sortBy}`
   );
   return response.json();
+}
+
+/** Торговавшие на бирже, у кого имя в игре содержит `search`; пустая строка — самые деятельные. */
+export async function findTraders(search: string, limit: number): Promise<TraderLeaderboardResponse> {
+  const params = new URLSearchParams({ limit: String(limit), search });
+  const response = await fetch(`${API_URL}/api/traders/leaderboard?${params}`);
+  return parseJson<TraderLeaderboardResponse>(response, 'Не удалось найти игроков');
 }
 
 // ==========================================

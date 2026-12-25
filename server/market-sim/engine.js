@@ -22,7 +22,7 @@
  */
 
 import { unit, gauss, variantIndex, normalCdf } from './rng.js';
-import { REGIME_PARAMS, stepRegime } from './regime.js';
+import { REGIME_PARAMS, regimeSentiment, stepRegime } from './regime.js';
 import {
   SECTORS,
   STOCKS,
@@ -586,9 +586,7 @@ export function buildSnapshot(state) {
   const avgSig = stocks.reduce((a, s) => a + s.sig, 0) / stocks.length;
   const normSig = STOCKS.reduce((a, s) => a + STOCK_PARAMS[s.id].trend, 0) / STOCKS.length;
 
-  // Сентимент: нормированный уровень режима (0.25 — характерный масштаб коридора) + ширина рынка.
-  const z = rp.levelTarget / 0.25 + 0.5 * breadth;
-  const overallSentiment = z > 0.18 ? 'bullish' : z < -0.18 ? 'bearish' : 'neutral';
+  const overallSentiment = regimeSentiment(state.regime);
 
   // Секторные лидеры/отстающие — по реализованному секторному фактору за час.
   const sectorScore = {};

@@ -8,7 +8,7 @@ import { ratesText, tileRates } from './tileRates';
 const smelter = BUILDINGS_WITH_PROXIMITY.find((b) => b.id === 'steel_smelter_mk1')!;
 const KEY = '4,4';
 const grid = (over: Partial<GridState> = {}) =>
-  ({ tileLevels: { [KEY]: 2 }, tileEvolutionLevels: {}, tileSettings: {}, deposits: {}, ...over }) as GridState;
+  ({ tileLevels: { [KEY]: 2 }, tileEvolutionLevels: {}, tileSettings: {}, deposits: {}, ...over }) as Required<Pick<GridState, 'tileSettings'>> & GridState;
 const rate = (rates: ReturnType<typeof tileRates>, resource: string) =>
   [...rates.output, ...rates.input].find((r) => r.resource === resource)?.rate.toNumber();
 
@@ -31,6 +31,13 @@ describe('ставки одной клетки', () => {
     const own = tileRates(g, smelter, KEY, 2, meter);
     expect(rate(own, 'steel')).toBeCloseTo(chain.get('steel')!.production.toNumber());
     expect(rate(own, 'ore')).toBeCloseTo(chain.get('ore')!.consumption.toNumber());
+  });
+
+  it('режим клетки — в ставке: в «Форсаже» выпуск ×1.5, в «Экономии» ×0.7 (bigplan 77)', () => {
+    const inMode = (mode: 'normal' | 'overclock' | 'economy') =>
+      rate(tileRates(grid({ tileSettings: { [KEY]: { tileKey: KEY, buildingId: smelter.id, mode, autoSell: [] } } }), smelter, KEY, 2), 'steel')!;
+    expect(inMode('overclock') / inMode('normal')).toBeCloseTo(1.5);
+    expect(inMode('economy') / inMode('normal')).toBeCloseTo(0.7);
   });
 
   it('уровень можно спросить следующий: выпуск и расход растут вместе', () => {

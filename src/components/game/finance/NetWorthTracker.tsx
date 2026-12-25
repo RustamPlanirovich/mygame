@@ -20,7 +20,8 @@ function NetWorthTrackerImpl() {
   // стора, включая обновления акций и банка, которые он даже не показывает.
   const netWorth = useFinanceStore((s) => s.netWorth);
   const netWorthHistory = useFinanceStore((s) => s.netWorthHistory);
-  const totalStockProfits = useFinanceStore((s) => s.stats.totalStockProfits);
+  // Итог сделок, а не одни удачные: после убыточной продажи строка оставалась нулём (bigplan 77).
+  const stockResult = D(useFinanceStore((s) => s.stats.totalStockProfits)).sub(D(useFinanceStore((s) => s.stats.totalStockLosses)));
   const totalDividends = useFinanceStore((s) => s.stats.totalDividends);
   const totalFundIncome = useFinanceStore((s) => s.stats.totalFundIncome);
 
@@ -83,7 +84,7 @@ function NetWorthTrackerImpl() {
           )}
         {line(`Больше всего ${historyStats.period}`, `${formatNumber(historyStats.high)} ₡`)}
         {line(`Меньше всего ${historyStats.period}`, `${formatNumber(historyStats.low)} ₡`)}
-        {line('Заработано на продаже акций', `${formatNumber(D(totalStockProfits))} ₡`)}
+        {line('Итог продажи акций', `${stockResult.gt(0) ? '+' : ''}${formatNumber(stockResult)} ₡`, stockResult.lt(0) ? 'text-danger' : undefined)}
         {line('Дивиденды и доход фондов', `+${formatNumber(D(totalDividends).add(D(totalFundIncome)))} ₡`)}
       </dl>
     </div>

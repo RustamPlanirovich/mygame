@@ -21,15 +21,17 @@ const view = ({ turrets = 0, hull = 1000, enemyHp = 0, energy = 1, ships = 0 }: 
   const platform = {
     id: 'p1',
     galaxyId: 'galaxy_1_nebula_beginning',
-    hp: D(hull), maxHp: D(1000), armor: D(0), maxArmor: D(0), shieldHp: D(0), shieldMaxHp: D(0),
+    hp: D(hull), maxHp: D(1000), armor: D(0), maxArmor: D(0),
+    // В бою щит уже сбит: срок до гибели — это корпус, делённый на урон.
+    shieldHp: D(enemyHp > 0 ? 0 : 500), shieldMaxHp: D(500),
     grid: { tiles: Object.fromEntries(Array.from({ length: turrets }, (_, i) => [`${i},0`, 'defense_turret_mk1'])) },
     combat: { enemies: enemyHp > 0 ? [{ hp: D(enemyHp), dps: D(50) }] : [], nextWaveAt: NOW + 90_000 },
     status: { energyEfficiency: energy, fuel: [] },
   } as unknown as SpacePlatform;
   const fleet = Array.from({ length: ships }, (_, i) => ({
-    id: `s${i}`, type: 'fighter', assignedTo: 'p1', status: 'defending', hp: D(100), maxHp: D(100), dps: D(10),
+    id: `s${i}`, type: 'fighter', assignedTo: 'p1', status: 'defending', level: 1, hp: D(500), maxHp: D(500), dps: D(50), armor: D(20), speed: 0.5,
   })) as unknown as Ship[];
-  const ctx = platformBattleContext(CATALOG, fleet, INITIAL_POLITICS.activePolicies, []);
+  const ctx = platformBattleContext(CATALOG, { ships: fleet, autoDefend: false, autoRetreat: true }, INITIAL_POLITICS.activePolicies, []);
   return platformVerdict(platformBattle(platform, ctx, NOW));
 };
 

@@ -19,6 +19,7 @@ import { canPlaceOnGrid } from './defensePlacement';
 import type { FundingLine } from './funding';
 import type { GoalTarget } from './goalLinks';
 import { influenceIncome } from './influenceIncome';
+import { liveProductionGraph } from './liveProduction';
 import { freeDepositTypes, isOracleCandidate } from './oracleAdvice';
 import { baseOutputMeter } from './outputMeter';
 import { supplyAdvice, type SupplyPlace } from './supplyAdvice';
@@ -34,6 +35,8 @@ export interface FundingOutlook<K extends string = string> extends FundingLine<K
   stock: Decimal;
   /** Склад под этот ресурс полон: пока не внести, копиться не будет. */
   full: boolean;
+  /** Его делают, но выпуск стоит из-за полного склада, а срок назвать нельзя: внесёшь — пойдёт дальше. */
+  waits: boolean;
   /**
    * Приход в секунду; бывает и отрицательным — всё уходит на заводы. У кредитов и QP — ноль: первые идут с
    * продаж, вторые с перезапуском, и срок, посчитанный по одним зданиям, врал бы в сотни раз.
@@ -120,8 +123,13 @@ function sourceOf(key: string, state: GameState): FundingSource {
   }
 }
 
+type Flow = Pick<FundingOutlook, 'stock' | 'perSecond' | 'full' | 'waits'>;
+
+/** Меньший приход — дрожь полного склада, а не приход: из «+0.00/с» выходило «ещё ≈ годы». */
+const NOTICEABLE = 0.001;
+
 /** Запас и приход по позиции цены. */
-function flowOf(key: string, state: GameState): Pick<FundingOutlook, 'stock' | 'perSecond' | 'full'> {
+function flowOf(key: string, state: GameState): Omit<Flow, 'waits'> {
   switch (key) {
     case 'credits':
       return { stock: state.currency.credits, perSecond: D(0), full: false };
@@ -142,13 +150,35 @@ function flowOf(key: string, state: GameState): Pick<FundingOutlook, 'stock' | '
   };
 }
 
+/**
+ * Приход полного склада (bigplan 77). Его изменение — ноль, и плавильня, которая ждёт места, читалась как
+ * «не прибывает»: игрок шёл строить вторую вместо того, чтобы нажать «Внести». Поэтому считаем базу так, будто
+ * эти склады уже освободили, — тем же расчётом, что у «Цепочек».
+ */
+function flowsAfterPayment(keys: readonly string[], state: GameState): (key: string) => Pick<Flow, 'perSecond' | 'waits'> {
+  const resources = { ...state.resources };
+  for (const key of keys as ResourceType[]) resources[key] = { ...resources[key], amount: resources[key].max.mul(0.5) };
+  const graph = liveProductionGraph({ ...state, resources });
+  return (key) => {
+    const node = graph.get(key as ResourceType);
+    if (!node || node.producers.length === 0) return { perSecond: D(0), waits: false };
+    const net = node.balance.max(0);
+    return { perSecond: net, waits: net.lt(NOTICEABLE) };
+  };
+}
+
 /** Позиции взноса с приходом и сроком — в том же порядке. */
 export function fundingOutlook<K extends string>(lines: readonly FundingLine<K>[], state: GameState): FundingOutlook<K>[] {
-  return lines.map((line) => {
+  const flows = lines.map((line) => {
     const flow = flowOf(line.key, state);
-    const need = line.left.sub(flow.stock);
-    const seconds = need.lte(0) ? 0 : flow.perSecond.gt(0) ? need.div(flow.perSecond).toNumber() : null;
-    return { ...line, ...flow, seconds, source: seconds === null ? sourceOf(line.key, state) : null };
+    return { line, flow, need: line.left.sub(flow.stock) };
+  });
+  const stuck = flows.filter(({ flow, need }) => flow.full && need.gt(0)).map(({ line }) => line.key);
+  const after = stuck.length > 0 ? flowsAfterPayment(stuck, state) : null;
+  return flows.map(({ line, flow, need }) => {
+    const { perSecond, waits } = after && stuck.includes(line.key) ? after(line.key) : { perSecond: flow.perSecond, waits: false };
+    const seconds = need.lte(0) ? 0 : perSecond.gte(NOTICEABLE) ? need.div(perSecond).toNumber() : null;
+    return { ...line, ...flow, perSecond, waits, seconds, source: seconds === null && !waits ? sourceOf(line.key, state) : null };
   });
 }
 
@@ -159,11 +189,14 @@ const NOT_FROM_BASE = ['credits', 'quantumPoints'];
 export function slowestText(lines: readonly FundingOutlook[]): string {
   const open = lines.filter((line) => line.left.gt(0) && line.seconds !== 0 && !NOT_FROM_BASE.includes(line.key));
   if (open.length === 0) return '';
-  const never = open.filter((line) => line.seconds === null);
+  const never = open.filter((line) => line.seconds === null && !line.waits);
   if (never.length > 0) {
     const names = never.slice(0, 2).map((line) => costLabel(line.key));
     return `не прибывает: ${names.join(', ')}${never.length > 2 ? ` и ещё ${never.length - 2}` : ''}`;
   }
+  // Сырьё есть, нет места: срок узнают после взноса, а упрекать базу не в чем.
+  const waiting = open.filter((line) => line.waits);
+  if (waiting.length > 0) return `ждёт взноса: ${costLabel(waiting[0].key)}, склад полон`;
   const slowest = open.reduce((worst, line) => (line.seconds! > worst.seconds! ? line : worst));
   return `дольше всего — ${costLabel(slowest.key)}, ≈ ${roughTime(slowest.seconds!)}`;
 }

@@ -67,14 +67,22 @@ export function capacityText(
   return parts.slice(0, limit).join(', ') + (more > 0 ? ` и ещё ${more}` : '');
 }
 
-/** Боевые числа обороны. Уровень на них не влияет (upgradeUse.ts), поэтому его здесь и нет. */
-export function defenseText(building: Pick<Building, 'combat' | 'defense'>): string | null {
+/**
+ * Боевые числа обороны. Уровень на них не влияет (upgradeUse.ts), поэтому его здесь и нет; `force` — исследования,
+ * Ядро и политики (defenseForce.ts), без него — паспорт.
+ */
+export function defenseText(
+  building: Pick<Building, 'combat' | 'defense'>,
+  force: { damage: number; shield: number; regen: number; energy: number } = { damage: 1, shield: 1, regen: 1, energy: 1 },
+): string | null {
   const { combat, defense } = building;
-  if (combat) return `Урон ${formatNumber(combat.dps)}/с, в бою тратит ${formatNumber(combat.energyPerSecond)} ⚡/с`;
+  if (combat) {
+    return `Урон ${formatNumber(combat.dps.mul(force.damage))}/с, в бою тратит ${formatNumber(combat.energyPerSecond.mul(force.energy))} ⚡/с`;
+  }
   if (defense) {
     return (
-      `Щит ${formatNumber(defense.shieldMaxHp)}, в бою восстанавливает ${formatNumber(defense.shieldRegenPerSecond)}/с ` +
-      `за ${formatNumber(defense.energyPerSecond)} ⚡/с`
+      `Щит ${formatNumber(defense.shieldMaxHp.mul(force.shield))}, в бою восстанавливает ` +
+      `${formatNumber(defense.shieldRegenPerSecond.mul(force.regen))}/с за ${formatNumber(defense.energyPerSecond.mul(force.energy))} ⚡/с`
     );
   }
   return null;
@@ -93,13 +101,17 @@ function cultureEffectText(effect: CultureBuildingEffect): string {
   }
 }
 
-/** Что даёт базе культурное здание. «Наука» — это очки исследований, поэтому уже переведена в них. */
-export function cultureText(buildingId: string): string | null {
+/**
+ * Что даёт базе культурное здание. «Наука» — это очки исследований, поэтому уже переведена в них. income — доля
+ * паспорта, которая доходит на деле: счастье и энергосеть. Без неё карточка обещала 2.00, а давала 2.30 (bigplan 77).
+ */
+export function cultureText(buildingId: string, income = 1): string | null {
   const def = isCultureBuilding(buildingId) ? getCultureBuilding(buildingId as CultureBuildingType) : undefined;
   if (!def) return null;
-  const research = def.sciencePerSecond.mul(scienceToResearchRate());
+  const culture = def.culturePerSecond.mul(income);
+  const research = def.sciencePerSecond.mul(scienceToResearchRate() * income);
   const parts = [
-    def.culturePerSecond.gt(0) ? `Культура +${formatNumber(def.culturePerSecond)}/с` : null,
+    culture.gt(0) ? `Культура +${formatNumber(culture)}/с` : null,
     research.gt(0) ? `ОИ +${formatNumber(research)}/с` : null,
     def.happinessBonus > 0 ? `Счастье +${def.happinessBonus}` : null,
     ...(def.specialEffects ?? []).map(cultureEffectText),
@@ -115,9 +127,15 @@ const SHORT_CURRENCY: Record<string, string> = { 'Очки исследован�
  * числом нечего, остаётся описание.
  */
 export function offerText(
-  building: Pick<Building, 'id' | 'production' | 'productionMultipliers' | 'combat' | 'defense' | 'powerGridRadius'>,
+  building: Pick<Building, 'id' | 'production' | 'productionMultipliers' | 'combat' | 'defense' | 'powerGridRadius' | 'energyConsumption'>,
 ): string | null {
   const { combat, defense, powerGridRadius } = building;
+  /*
+   * Оборона платформы берёт энергию и в тишине, а в бою — ещё столько-то. Строка называла только прибавку: под
+   * турель ставили станцию на 8 ⚡/с, а ей нужно 20 (bigplan 77). У обороны базы постоянного расхода нет.
+   */
+  const idle = D(building.energyConsumption ?? 0);
+  const battleDraw = (extra: Decimal) => `${formatNumber(idle)} ⚡/с, в бою ${formatNumber(extra.add(idle))} ⚡/с`;
   const parts = Object.entries(building.production ?? {}).map(
     ([res, amount]) => `${resourceLabel(res as ResourceType)} +${paceText(D(amount as Decimal))}`,
   );
@@ -125,11 +143,13 @@ export function offerText(
     const rate = rates[building.id];
     if (rate !== undefined) parts.push(`${SHORT_CURRENCY[label] ?? label} +${formatNumber(D(rate))}/с`);
   }
-  if (combat) parts.push(`Урон ${formatNumber(combat.dps)}/с`, `в бою −${formatNumber(combat.energyPerSecond)} ⚡/с`);
+  if (combat) parts.push(`Урон ${formatNumber(combat.dps)}/с`, idle.gt(0) ? battleDraw(combat.energyPerSecond) : `в бою −${formatNumber(combat.energyPerSecond)} ⚡/с`);
   if (defense) {
     parts.push(
       `Щит ${formatNumber(defense.shieldMaxHp)}`,
-      `в бою +${formatNumber(defense.shieldRegenPerSecond)}/с за ${formatNumber(defense.energyPerSecond)} ⚡/с`,
+      ...(idle.gt(0)
+        ? [`в бою +${formatNumber(defense.shieldRegenPerSecond)}/с`, battleDraw(defense.energyPerSecond)]
+        : [`в бою +${formatNumber(defense.shieldRegenPerSecond)}/с за ${formatNumber(defense.energyPerSecond)} ⚡/с`]),
     );
   }
   const places = Object.entries(building.productionMultipliers ?? {}) as Array<[ResourceType, Decimal]>;

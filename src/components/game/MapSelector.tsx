@@ -17,14 +17,17 @@ import {
   mapCompletionGoal,
   type MapUnlockProgress,
 } from '../../core/constants/maps';
+import type { DepositType } from '../../core/gameTypes';
 import { MODIFIER_LABEL, type MapDefinition, type MapDifficulty, type MapSize } from '../../core/gameTypes.maps';
 import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { plural } from '../../core/i18n/plural';
 import { D, formatNumber } from '../../core/math/format';
+import { absentDeposits } from '../../core/systems/deposits';
 import { describeMapBonus } from '../../core/systems/mapBonuses';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { ActionButton, Alert, Modal } from '../ui';
 import { GameIcon, IconText } from '../ui/icons';
+import { PlaceLink } from './PlaceLink';
 
 interface MapSelectorProps {
   /** Что решает, открыта ли планета, — тот же прогресс, по которому решает стор (mapUnlockProgressOf). */
@@ -117,7 +120,7 @@ export function MapSelector({ progress, value, currentMapId, onSelectMap, onClos
                     current={map.id === currentMapId}
                     onSelect={() => setSelectedId(map.id)}
                   />
-                  {!wide && map.id === selectedId && <MapPreview map={map} />}
+                  {!wide && map.id === selectedId && <MapPreview map={map} onClose={onClose} />}
                 </div>
               ))}
             </section>
@@ -125,7 +128,7 @@ export function MapSelector({ progress, value, currentMapId, onSelectMap, onClos
         </div>
         {wide && selected && (
           <div className="w-1/2 overflow-y-auto">
-            <MapPreview map={selected} />
+            <MapPreview map={selected} onClose={onClose} />
           </div>
         )}
       </div>
@@ -172,16 +175,19 @@ function MapRow({
   );
 }
 
-function MapPreview({ map }: { map: MapDefinition }) {
+function MapPreview({ map, onClose }: { map: MapDefinition; onClose: () => void }) {
   const start = [
     ...Object.entries(map.startingResources).map(([id, amount]) => `${resourceLabel(id)} ${formatNumber(D(amount ?? 0))}`),
     `${formatNumber(D(map.startingCredits))} ₡`,
   ].join(' · ');
+  const missing = absentDeposits(map.availableDeposits as DepositType[]);
   const rows: [string, string][] = [
     ['Поле', `${map.gridDimensions.width}×${map.gridDimensions.height}`],
     ['Пройдена при', `${mapCompletionGoal(map)} зданиях`],
     ['Стартовые запасы', start],
     ['Жилы', map.availableDeposits.map(depositLabel).join(', ')],
+    // Чего нет, решает не меньше: углерод и песок замечали пропавшими уже на новой планете (bigplan 77).
+    ...(missing.length > 0 ? [['Нет жил', missing.map(depositLabel).join(', ')] as [string, string]] : []),
   ];
 
   return (
@@ -191,7 +197,18 @@ function MapPreview({ map }: { map: MapDefinition }) {
         <IconText>{map.description}</IconText>
       </p>
       {/* Правила песочницы игрок обязан видеть ДО выбора, а не на экране престижа (аудит 12.2026, п. 68). */}
-      {isSandboxMap(map.id) && <Alert tone="warning">{SANDBOX_RULES}</Alert>}
+      {isSandboxMap(map.id) && (
+        <>
+          <Alert tone="warning">{SANDBOX_RULES}</Alert>
+          {/* Раньше песочница стоила забега: другого входа, кроме престижа, у неё не было (bigplan 77). */}
+          <p>
+            Попробовать, не теряя забег:{' '}
+            <PlaceLink target={{ to: 'window', window: 'saves' }} onGo={onClose}>
+              «Сохранения» → «Новая игра»
+            </PlaceLink>
+          </p>
+        </>
+      )}
       <dl className="space-y-1.5">
         {rows.map(([name, text]) => (
           <div key={name} className="flex gap-3">

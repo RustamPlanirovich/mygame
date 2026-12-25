@@ -55,6 +55,14 @@ describe('поиск по справке', () => {
     expect(names('завод').length).toBeLessThanOrEqual(5);
   });
 
+  it('короткое слово не цепляется за чужое длинное, но находит своё (bigplan 77)', () => {
+    const names = (query: string) => search(query).catalog.map((c) => c.name);
+    expect(names('расширить поле')).toEqual([]);
+    expect(names('маленькое поле')).toEqual([]);
+    expect(names('полупроводники')).toContain('Полупроводники');
+    expect(names('щит').join()).toMatch(/щитов/i);
+  });
+
   it('статья из будущей главы не в списке, но о ней сказано', () => {
     const early = search('топливо платформы', 2);
     expect(early.entries.map((e) => e.id)).not.toContain('platforms');

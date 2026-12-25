@@ -55,6 +55,7 @@ import type {
   AscensionRequirements,
   Building,
   Caravan,
+  CaravanTrip,
   CaravanUpgrades,
   CombatState,
   Contract,
@@ -706,6 +707,8 @@ interface SavedTradingOrder {
   collateral: DecStr;
   placedAt: number;
   expiresAt: number;
+  boughtAmount?: DecStr;
+  boughtCredits?: DecStr;
 }
 
 const encTradingOrder = (o: TradingOrder): SavedTradingOrder => ({
@@ -717,6 +720,7 @@ const encTradingOrder = (o: TradingOrder): SavedTradingOrder => ({
   collateral: encD(o.collateral),
   placedAt: num(o.placedAt, 0),
   expiresAt: num(o.expiresAt, 0),
+  ...(o.boughtAmount && { boughtAmount: encD(o.boughtAmount), boughtCredits: encD(o.boughtCredits ?? D(0)) }),
 });
 
 const decTradingOrder = (raw: AnyRec): TradingOrder => ({
@@ -728,6 +732,10 @@ const decTradingOrder = (raw: AnyRec): TradingOrder => ({
   collateral: decD(raw.collateral, 0),
   placedAt: num(raw.placedAt, 0),
   expiresAt: num(raw.expiresAt, 0),
+  ...(raw.boughtAmount !== undefined && {
+    boughtAmount: decD(raw.boughtAmount, 0),
+    boughtCredits: decD(raw.boughtCredits, 0),
+  }),
 });
 
 interface SavedMarket {
@@ -1728,6 +1736,7 @@ interface SavedGalaxies {
   unlockedGalaxies: string[];
   platforms: SavedPlatform[];
   autoTransportEnabled: boolean;
+  autoFuelEnabled: boolean;
   fuelReserve: DecStr;
   notifications: ReturnType<typeof encNotification>[];
   activePlatformId: string | null;
@@ -1739,6 +1748,7 @@ const encGalaxies = (src: GalaxiesState): SavedGalaxies => ({
   unlockedGalaxies: encArray(src.unlockedGalaxies, (g) => String(g)),
   platforms: encArray(src.platforms, encPlatform),
   autoTransportEnabled: bool(src.autoTransportEnabled, false),
+  autoFuelEnabled: bool(src.autoFuelEnabled, false),
   fuelReserve: encD(src.fuelReserve),
   notifications: encArray(src.notifications, encNotification),
   activePlatformId: strOrNull(src.activePlatformId),
@@ -1754,6 +1764,7 @@ const decGalaxies = (raw: unknown): GalaxiesState => {
       : [...INITIAL_GALAXIES.unlockedGalaxies],
     platforms: decArray(r.platforms, decPlatform),
     autoTransportEnabled: bool(r.autoTransportEnabled, INITIAL_GALAXIES.autoTransportEnabled),
+    autoFuelEnabled: bool(r.autoFuelEnabled, INITIAL_GALAXIES.autoFuelEnabled),
     // Serialized as a string; loadGameFromSave never converted it, so the tick did
     // string arithmetic on `fuelReserve.gte(...)` every frame.
     fuelReserve: decD(r.fuelReserve, INITIAL_GALAXIES.fuelReserve),
@@ -2010,8 +2021,27 @@ const decCaravan = (raw: AnyRec): Caravan => ({
     : [],
 });
 
+interface SavedTrip {
+  fromId: string;
+  toId: string;
+  cargo: Record<string, DecStr>;
+}
+
+const encTrip = (trip: CaravanTrip): SavedTrip => ({
+  fromId: str(trip.fromId, 'main_base'),
+  toId: str(trip.toId, 'main_base'),
+  cargo: encRecord<ResourceType>(trip.cargo),
+});
+
+const decTrip = (raw: unknown): CaravanTrip | null => {
+  const trip = rec(raw);
+  if (typeof trip.fromId !== 'string' || typeof trip.toId !== 'string') return null;
+  return { fromId: trip.fromId, toId: trip.toId, cargo: decRecord<ResourceType>(trip.cargo) };
+};
+
 interface SavedIntergalacticLogistics {
-  lastTrip: { fromId: string; toId: string; cargo: Record<string, DecStr> } | null;
+  lastTrip: SavedTrip | null;
+  olderTrips: SavedTrip[];
   caravans: SavedCaravan[];
   upgrades: CaravanUpgrades;
   autoSendToMainBase: boolean;
@@ -2029,9 +2059,8 @@ interface SavedIntergalacticLogistics {
 const encIntergalacticLogistics = (
   src: IntergalacticLogisticsState,
 ): SavedIntergalacticLogistics => ({
-  lastTrip: src.lastTrip
-    ? { fromId: str(src.lastTrip.fromId, 'main_base'), toId: str(src.lastTrip.toId, 'main_base'), cargo: encRecord<ResourceType>(src.lastTrip.cargo) }
-    : null,
+  lastTrip: src.lastTrip ? encTrip(src.lastTrip) : null,
+  olderTrips: encArray(src.olderTrips, encTrip),
   caravans: encArray(src.caravans, encCaravan),
   upgrades: {
     speed: nonNegInt(src.upgrades?.speed, 0),
@@ -2053,12 +2082,12 @@ const encIntergalacticLogistics = (
 const decIntergalacticLogistics = (raw: unknown): IntergalacticLogisticsState => {
   const r = rec(raw);
   const upgrades = rec(r.upgrades);
-  const trip = rec(r.lastTrip);
+  const lastTrip = decTrip(r.lastTrip);
+  const olderTrips = decArray(r.olderTrips, decTrip).filter((trip): trip is CaravanTrip => trip !== null);
   return {
     // В сейвах до bigplan 73 поля нет: «Повторить» появится после первого же рейса.
-    ...(typeof trip.fromId === 'string' && typeof trip.toId === 'string'
-      ? { lastTrip: { fromId: trip.fromId, toId: trip.toId, cargo: decRecord<ResourceType>(trip.cargo) } }
-      : {}),
+    ...(lastTrip ? { lastTrip } : {}),
+    ...(olderTrips.length > 0 ? { olderTrips } : {}),
     caravans: decArray(r.caravans, decCaravan),
     upgrades: {
       speed: nonNegInt(upgrades.speed, INITIAL_INTERGALACTIC_LOGISTICS.upgrades.speed),
@@ -2372,6 +2401,8 @@ interface SavedPrestige {
   upgrades: Record<string, number>;
   /** Пик производства забега (Scens/19, этап 0.2). Старые сейвы: нет поля → ноль. */
   runPeakValuePerSec?: DecStr;
+  /** Подарок на старте забега (bigplan 77). Старые сейвы: нет поля → считается по улучшениям (runStart.ts). */
+  runStart?: { credits: DecStr; influence: DecStr; researchPoints: DecStr; technologies: boolean };
   stats: {
     totalPlaytime: number;
     totalCreditsEarned: DecStr;
@@ -2391,6 +2422,12 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   paidChapters: encArray(src.paidChapters ?? [], (n) => nonNegInt(n, 0)),
   paidGalaxies: encArray(src.paidGalaxies ?? [], (id) => String(id)),
   runPeakValuePerSec: encD(src.runPeakValuePerSec),
+  runStart: src.runStart && {
+    credits: encD(src.runStart.credits),
+    influence: encD(src.runStart.influence),
+    researchPoints: encD(src.runStart.researchPoints),
+    technologies: bool(src.runStart.technologies, false),
+  },
   stats: {
     totalPlaytime: num(src.stats?.totalPlaytime, 0),
     totalCreditsEarned: encD(src.stats?.totalCreditsEarned),
@@ -2413,6 +2450,7 @@ const chaptersPaidBy = (prestigeCount: number): number[] =>
 const decPrestige = (raw: unknown): PrestigeState => {
   const r = rec(raw);
   const stats = rec(r.stats);
+  const start = rec(r.runStart);
   return {
     lifetimeQuantumPoints: Math.max(0, num(r.lifetimeQuantumPoints, 0)),
     availableQuantumPoints: Math.max(0, num(r.availableQuantumPoints, 0)),
@@ -2425,6 +2463,15 @@ const decPrestige = (raw: unknown): PrestigeState => {
       : chaptersPaidBy(nonNegInt(r.prestigeCount, 0)),
     paidGalaxies: Array.isArray(r.paidGalaxies) ? r.paidGalaxies.filter(isCatalogGalaxy) : [],
     runPeakValuePerSec: decD(r.runPeakValuePerSec, 0).max(0),
+    // Нет поля — его и не заводим: с нулевым подарком стартовые валюты старой партии пошли бы в QP.
+    ...('credits' in start && {
+      runStart: {
+        credits: decD(start.credits, 0).max(0),
+        influence: decD(start.influence, 0).max(0),
+        researchPoints: decD(start.researchPoints, 0).max(0),
+        technologies: bool(start.technologies, false),
+      },
+    }),
     stats: {
       totalPlaytime: Math.max(0, num(stats.totalPlaytime, 0)),
       totalCreditsEarned: decD(stats.totalCreditsEarned, 0),
@@ -2913,6 +2960,7 @@ const encIcarus = (src: import('../core/gameTypes.tutorial').IcarusState | undef
     at: nonNegInt(entry?.at, 0),
     // Автор реплики: без него сцена торговца после перезагрузки стала бы речью ИКАРа.
     ...(entry?.speaker ? { speaker: String(entry.speaker) } : {}),
+    ...(entry?.tile ? { tile: String(entry.tile) } : {}),
   })),
   // Журнал не обрезаем: фрагментов конечное число и это собираемая коллекция.
   archive: Array.isArray(src?.archive) ? src.archive.map((id) => String(id)) : [],
@@ -2937,6 +2985,7 @@ const decIcarus = (raw: unknown): import('../core/gameTypes.tutorial').IcarusSta
           ...(typeof entry.speaker === 'string' && entry.speaker.length > 0
             ? { speaker: entry.speaker }
             : {}),
+          ...(typeof entry.tile === 'string' && /^\d+,\d+$/.test(entry.tile) ? { tile: entry.tile } : {}),
         }))
         .slice(-ICARUS_SAVE_LOG_LIMIT)
     : [];

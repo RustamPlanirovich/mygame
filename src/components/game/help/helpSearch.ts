@@ -30,14 +30,33 @@ export function stem(word: string): string {
   return bare.length >= 3 ? bare : word;
 }
 
-/** Слова запроса. Если остались одни служебные — ищем по ним: молчать на «QP» хуже, чем ошибиться. */
-export function queryStems(query: string): string[] {
-  const words = wordsOf(query);
-  const useful = words.filter((word) => word.length >= 3 && !STOP_WORDS.has(word));
-  return [...new Set((useful.length > 0 ? useful : words).map(stem))];
+/** Слово запроса: основа и как его набрали. */
+interface Term {
+  stem: string;
+  word: string;
 }
 
-const starts = (words: readonly string[], s: string): boolean => words.some((word) => word.startsWith(s));
+/** Слова запроса. Если остались одни служебные — ищем по ним: молчать на «QP» хуже, чем ошибиться. */
+function queryTerms(query: string): Term[] {
+  const words = wordsOf(query);
+  const useful = words.filter((word) => word.length >= 3 && !STOP_WORDS.has(word));
+  const terms = new Map((useful.length > 0 ? useful : words).map((word) => [stem(word), word]));
+  return [...terms].map(([stem, word]) => ({ stem, word }));
+}
+
+export const queryStems = (query: string): string[] => queryTerms(query).map((term) => term.stem);
+
+/** Самое длинное окончание короткого слова: «поле» — «полями», «игра» — «играми». */
+const ENDING = 3;
+
+/**
+ * Короткая основа без гласной на конце подходит чему угодно: «поле» первой строкой отвечало «Полупроводники» (bigplan 77).
+ * Длинное слово засчитываем, только если оно начинается с набранного целиком: «щит» — «щитовой».
+ */
+const matches = (word: string, { stem, word: typed }: Term): boolean =>
+  word.startsWith(stem) && (stem.length >= STEM || word.length <= stem.length + ENDING || word.startsWith(typed));
+
+const starts = (words: readonly string[], term: Term): boolean => words.some((word) => matches(word, term));
 
 /** Чем выше место, где слово встретилось, тем вернее статья об этом. */
 const TITLE = 100;
@@ -70,7 +89,7 @@ interface Match {
 }
 
 /** Лучшие первыми. Сортировка устойчивая: при равном счёте остаётся порядок оглавления. */
-function matchEntries(entries: readonly HelpEntry[], stems: readonly string[]): Match[] {
+function matchEntries(entries: readonly HelpEntry[], stems: readonly Term[]): Match[] {
   return entries
     .map((entry) => {
       const tiers = tiersOf(entry);
@@ -100,12 +119,12 @@ const CATALOG_LIMIT = 5;
  * Строки справочников: в названии есть весь запрос («завод») или весь ответ («где продать пластик» — «Пластик»).
  * Одного общего слова мало: на «почему стоит завод» пришли бы все заводы сразу.
  */
-function matchCatalog(items: readonly CatalogItem[], stems: readonly string[]): CatalogItem[] {
+function matchCatalog(items: readonly CatalogItem[], stems: readonly Term[]): CatalogItem[] {
   return items
     .map((item) => {
       // «v1» и «Mk.II» в названии — не слово, которое игрок обязан набрать.
       const name = wordsOf(item.name).filter((word) => word.length >= 3);
-      const covered = name.length > 0 && name.every((word) => stems.some((s) => word.startsWith(s)));
+      const covered = name.length > 0 && name.every((word) => stems.some((s) => matches(word, s)));
       return { item, covered, fits: covered || stems.every((s) => starts(name, s)) };
     })
     .filter((row) => row.fits)
@@ -133,14 +152,14 @@ export interface HelpSearchResult {
 }
 
 export function searchHelp({ query, entries, catalog, prestige }: HelpSearchInput): HelpSearchResult {
-  const stems = queryStems(query);
+  const stems = queryTerms(query);
   if (stems.length === 0) return { catalog: [], entries: [], later: null };
 
   const isOpen = (entry: HelpEntry) => prestige >= (entry.prestigeRequired ?? 0);
-  const matches = matchEntries(entries.filter(isOpen), stems);
-  const found = matches.some((m) => m.exact);
+  const ranked = matchEntries(entries.filter(isOpen), stems);
+  const found = ranked.some((m) => m.exact);
   // Статья ровно об этом нашлась — те, где слова лишь мелькнули в тексте, только удлиняют список.
-  const full = matches.filter((m) => m.full && (!found || m.score >= SUMMARY));
+  const full = ranked.filter((m) => m.full && (!found || m.score >= SUMMARY));
   const later = found
     ? undefined
     : matchEntries(entries.filter((entry) => !isOpen(entry)), stems).find((m) => m.exact);
@@ -148,7 +167,7 @@ export function searchHelp({ query, entries, catalog, prestige }: HelpSearchInpu
   return {
     catalog: matchCatalog(catalog, stems),
     // Всех слов нет нигде — берём статьи, где хоть одно в заголовке или в ключевых: слово из текста совпадает с чем угодно.
-    entries: (full.length > 0 ? full : matches.filter((m) => m.named)).map((m) => m.entry),
+    entries: (full.length > 0 ? full : ranked.filter((m) => m.named)).map((m) => m.entry),
     later: later?.entry ?? null,
   };
 }

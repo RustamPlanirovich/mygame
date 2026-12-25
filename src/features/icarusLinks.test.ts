@@ -51,7 +51,21 @@ describe('ссылки реплик', () => {
 
     followIcarusLink(icarusLineLink('energy_starving')!.target);
     expect(useUiStore.getState().section).toBe('build');
-    expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('energy');
+    expect(useUiStore.getState().catalogCategory).toBe('energy');
+    // Вкладка каталога, выбранная игроком, остаётся его (bigplan 77).
+    expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('all');
+  });
+
+  it('«нет топлива» открывает караван к той самой платформе с её топливом (bigplan 77)', () => {
+    const follow = () => followIcarusLink(icarusLineLink('platform_out_of_fuel')!.target);
+    follow();
+    expect(useUiStore.getState()).toMatchObject({ section: 'logistics', caravanDraft: null });
+    const tank = (share: number) => ({ fuel: [{ resource: 'gasoline', share, left: 0, grace: false }] });
+    useGameStore.setState((s) => ({
+      galaxies: { ...s.galaxies, platforms: [{ id: 'p1', name: 'П1', status: tank(1) }, { id: 'p2', name: 'П2', status: tank(0) }] as never },
+    }));
+    follow();
+    expect(useUiStore.getState().caravanDraft).toMatchObject({ platformId: 'p2', cargo: 'gasoline' });
   });
 
   it('реплики о перезапуске открывают «Перезапуск», а совет про чертёж — «Чертежи» (bigplan 73)', () => {
@@ -72,5 +86,11 @@ describe('ссылки реплик', () => {
     ui.openResearch('repeatable');
     ui.openTechnology('space_stations');
     expect(useUiStore.getState()).toMatchObject({ section: 'research', researchTab: 'tree', techFocus: { technologyId: 'space_stations' } });
+  });
+
+  it('реплика о клетке ведёт к ней на карте, а не в раздел (bigplan 77)', () => {
+    expect(icarusLineLink('deposit_running_low', '3,17')).toEqual({ label: 'Показать', target: { kind: 'tile', key: '3,17' } });
+    // Реплики из старых сейвов клетки не знают — и никуда не зовут.
+    expect(icarusLineLink('deposit_running_low')).toBeNull();
   });
 });

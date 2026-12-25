@@ -15,7 +15,9 @@ import { postGlobalMessage } from '../chat.js';
 import { serverNumber } from '../game-params.js';
 import { postGuildMessage } from '../guilds.js';
 import { closeOrderAndRefund, placeMarketOrder } from '../market.js';
+import { pushNotices } from '../notices.js';
 import { acquireMarketLock, beginTx, dbUnits, lockVaultRows, vaultCredit, vaultDebit, VAULT_CREDITS } from '../market-vault.js';
+import { pushLoanNotices } from '../p2p-notices.js';
 import { closePlayerExchange } from '../player-exchange-cleanup.js';
 import { realtimeHub } from '../realtime.js';
 import { initialState, STEP_MS, stepHousehold } from './economy.js';
@@ -41,10 +43,14 @@ const amount = (value) => dbUnits(value.toFixed(6));
 export function createStations(pool) {
   async function transaction(action) {
     const client = await beginTx(pool);
+    // Игрокам, чьи заявки станция исполнила: записаны вместе со сделкой, уходят после COMMIT.
+    const notices = [];
     try {
       await acquireMarketLock(client);
-      const result = await action(client);
+      const result = await action(client, notices);
       await client.query('COMMIT');
+      await pushLoanNotices(client);
+      pushNotices(notices);
       return result;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -134,10 +140,10 @@ export function createStations(pool) {
   }
 
   /** Поставить заявку. Возвращает новость для чата и сделки, случившиеся сразу. */
-  async function placeOrder(client, playerId, order, now) {
+  async function placeOrder(client, playerId, order, now, notices) {
     const { newOrder, executedTrades } = await placeMarketOrder(client, {
       playerId, type: order.type, resource: order.resource, quantity: String(order.quantity), pricePerUnit: String(order.price),
-      organization: true, durationMs: order.take ? undefined : order.hours * HOUR, now,
+      organization: true, durationMs: order.take ? undefined : order.hours * HOUR, now, notices,
     });
     const base = { resource: order.resource, q: order.quantity, p: order.price, sum: Math.round(order.quantity * order.price) };
     if (!order.take) return { news: { kind: order.type, orderId: newOrder.id, ...base }, posted: { ...newOrder, ...base } };
@@ -185,7 +191,7 @@ export function createStations(pool) {
     const { trade: profile, lends, guild } = ROSTER[id] ?? {};
     if (guild) return leadStep(id, now, want);
     if (!profile) return false;
-    const posted = await transaction(async (client) => {
+    const posted = await transaction(async (client, notices) => {
       const row = await wake(client, id, now, want);
       if (!row) return null;
       const playerId = row.player_id;
@@ -211,7 +217,7 @@ export function createStations(pool) {
         : null;
       const resting = [];
       for (const order of next.orders) {
-        const made = await placeOrder(client, playerId, order, now);
+        const made = await placeOrder(client, playerId, order, now, notices);
         news = made.news ?? news;
         if (made.posted) resting.push({ ...made.posted, playerName: row.name });
       }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { POLICIES } from '../constants/policies';
 import { setTuningOverrides } from '../tuning/tuning';
 import { derivePolicySpecials } from '../production/policyEffects';
-import { policyEffectLines, policyOffHint, policyPriceText, policyStartQuestion } from './policyCard';
+import { policyEffectLines, policyOffHint, policyPriceText, policyStartQuestion, policySwapQuestion } from './policyCard';
 
 afterEach(() => setTuningOverrides({}));
 
@@ -76,5 +76,17 @@ describe('«в среднем раз в N минут» — то, что брос
     expect(policy.description).toContain(`в среднем раз в ${Math.round(minutes)} минут`);
     expect(policy.description.toLowerCase()).not.toContain('шанс');
     expect(texts(id).join(' ')).toContain(`раз в ${Math.round(minutes)} минут`);
+  });
+});
+
+describe('замена политики (bigplan 77)', () => {
+  it('говорит, что отключится, что спишется и надолго ли хватит', () => {
+    const [out, into] = [POLICIES.overtime, POLICIES.solar_grid];
+    const { title, message } = policySwapQuestion(out, into, 90);
+    expect(title).toBe(`Включить «${into.name}» вместо «${out.name}»?`);
+    expect(message).toContain('влияние за неё не вернётся');
+    expect(message).toContain(String(into.influenceCost));
+    expect(message).toContain('хватит на');
+    expect(policySwapQuestion(out, into, null).message).not.toContain('хватит на');
   });
 });

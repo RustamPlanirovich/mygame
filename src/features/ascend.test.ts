@@ -12,6 +12,10 @@ const stub = (copy: { ok: boolean; error?: string }) =>
       calls.push(name);
       return copy;
     },
+    saveGame: async () => {
+      calls.push('запись');
+      return { ok: true };
+    },
     performAscension: () => void calls.push('вознесение'),
   });
 
@@ -20,17 +24,20 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
-  useGameStore.setState({ saveGameManual: original.saveGameManual, performAscension: original.performAscension });
+  useGameStore.setState({
+    saveGameManual: original.saveGameManual,
+    saveGame: original.saveGame,
+    performAscension: original.performAscension,
+  });
   vi.restoreAllMocks();
 });
 
 describe('вознесение с копией', () => {
-  it('сначала копия, потом сброс — и без лишнего вопроса', async () => {
+  it('сначала копия, потом сброс — и без лишнего вопроса; запись до сброса и сразу после — версия «назад» (bigplan 77)', async () => {
     stub({ ok: true });
     await expect(ascendWithCopy()).resolves.toBe(true);
-    expect(calls).toHaveLength(2);
     expect(calls[0]).toMatch(/^Перед вознесением 1 · /);
-    expect(calls[1]).toBe('вознесение');
+    expect(calls.slice(1)).toEqual(['запись', 'вознесение', 'запись']);
     expect(useConfirmStore.getState().request).toBeNull();
   });
 
@@ -51,7 +58,7 @@ describe('вознесение с копией', () => {
     await vi.waitFor(() => expect(useConfirmStore.getState().request).not.toBeNull());
     useConfirmStore.getState().answer(true);
     await expect(done).resolves.toBe(true);
-    expect(calls.at(-1)).toBe('вознесение');
+    expect(calls).toContain('вознесение');
   });
 
   it('имена двух копий подряд разные: одинаковые сервер не принимает', () => {

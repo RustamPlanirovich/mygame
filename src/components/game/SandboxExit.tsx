@@ -8,13 +8,17 @@ import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { askConfirm } from '../../features/confirmStore';
 import { sandboxExitSummaryNow } from '../../features/restartFacts';
+import { restartRun } from '../../features/saveActions';
 import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
 import { restartQuestion } from '../../core/systems/restartSummary';
 import type { MapId } from '../../core/gameTypes.maps';
+import { isSandboxGame } from '../../core/systems/runStart';
+import { PlaceLink } from './PlaceLink';
 import { PrestigeMapPicker } from './PrestigeMapPicker';
 
 export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
   const performPrestige = useGameStore((s) => s.performPrestige);
+  const ownGame = useGameStore(isSandboxGame);
   // По умолчанию — обычная планета: сюда приходят, чтобы уйти, а не чтобы начать песочницу заново.
   const [target, setTarget] = useState<MapId>('map_crash_site');
   const label = isSandboxMap(target) ? 'Начать песочницу заново' : 'Выйти из песочницы';
@@ -27,7 +31,7 @@ export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
       type: 'alert',
     });
     if (!agreed) return;
-    performPrestige(target);
+    await restartRun(() => performPrestige(target));
     // Панель помнит планету прошлого выбора: без этого следующий престиж предложил бы песочницу снова.
     onExit(target);
   };
@@ -35,6 +39,12 @@ export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
   return (
     <div className="mt-2 space-y-2 rounded border border-warning/40 p-3 text-[0.75rem]">
       <p className="text-warning">{SANDBOX_RULES}</p>
+      {ownGame && (
+        <p className="text-content-primary">
+          Это отдельная игра. Прежняя партия ждёт вас:{' '}
+          <PlaceLink target={{ to: 'window', window: 'saves' }}>«Сохранения»</PlaceLink>
+        </p>
+      )}
       <p className="text-content-secondary">
         Уйти можно в любой момент: шаги главы и Quantum Points для этого не нужны. Выберите, где начнётся новый забег.
       </p>

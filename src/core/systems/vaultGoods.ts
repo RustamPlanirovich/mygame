@@ -6,6 +6,7 @@
  */
 import type Decimal from 'break_eternity.js';
 import { SANDBOX_DEPOSIT_REFUSED } from '../constants/maps';
+import { FILE_RUN_DEPOSIT_REFUSED } from '../i18n/saveTexts';
 import { D } from '../math/format';
 import { pieces } from './spotDeal';
 
@@ -17,8 +18,11 @@ export function goodsDepositRefusal(input: {
   /** Отказ «заёмное» (borrowedGoodsRefusal); null — долга нет или касса его покрывает. */
   borrowed: string | null;
   sandbox: boolean;
+  /** Партия из файла другой игры: взнос закрыт до первого престижа. */
+  fromFile?: boolean;
 }): string | null {
-  const { amount, held, borrowed, sandbox } = input;
+  const { amount, held, borrowed, sandbox, fromFile } = input;
+  if (fromFile) return FILE_RUN_DEPOSIT_REFUSED;
   if (sandbox) return SANDBOX_DEPOSIT_REFUSED;
   if (held.lt(0.01)) return 'На складе базы этого нет.';
   if (borrowed) return borrowed;

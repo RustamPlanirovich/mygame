@@ -20,6 +20,8 @@ import type {
   VaultLedgerEntryDTO,
   DirectOfferDTO,
   CreateOfferRequest,
+  TradedGoodDTO,
+  PlayersTabId,
 } from '../core/gameTypes.market';
 import {
   VAULT_CREDITS,
@@ -34,12 +36,13 @@ import { humanizeError } from './chatStore';
 import { serverErrorText } from '../core/i18n/serverError';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
+import { FILE_RUN_DEPOSIT_REFUSED } from '../core/i18n/saveTexts';
 import { borrowedDepositRefusal, borrowedGoodsRefusal } from '../core/systems/borrowedDeposit';
 import {
   currentGuildBoosts, guildBoostsForMe, guildBoostStrength, nextGuildBoostChange, setGuildBoosts,
 } from '../core/systems/guildBoosts';
 import type { PricePointDTO } from '../core/gameTypes.market';
-import { orderEscrowRequirement, orderPlacedText, formatAmount } from './marketEscrow';
+import { amountInText, orderEscrowRequirement, orderPlacedText, formatAmount } from './marketEscrow';
 import { tradeResourceLabel } from '../core/i18n/label';
 import {
   floorToDepositable, isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld, vaultName, withdrawRoom,
@@ -84,12 +87,14 @@ interface MarketState {
   error: string | null;
   
   // Ордера
-  orders: MarketOrderDTO[];
   myOrders: MarketOrderDTO[];
-  ordersTotal: number;
+  /** Свои заявки уже пришли: до этого «нет ни одной» было бы неправдой. */
+  myOrdersLoaded: boolean;
   
   // Книга ордеров
   orderBook: OrderBookDTO | null;
+  /** Товары, по которым сейчас есть заявки; null — ещё не спрашивали. */
+  tradedGoods: TradedGoodDTO[] | null;
   selectedResource: TradeResourceType | null;
   
   // История сделок
@@ -150,21 +155,26 @@ interface MarketState {
   myVipVolume: number | null;
 
   // UI состояние
-  /** «Игроки»: торговать (со своими заявками), сейф, адресные предложения, история с ценами (bigplan 73). */
-  activeTab: 'orders' | 'vault' | 'offers' | 'history';
+  /** Вкладка «Игроков». */
+  activeTab: PlayersTabId;
   orderFormType: OrderType;
   orderFormResource: TradeResourceType | null;
   orderFormQuantity: string;
   orderFormPrice: string;
-  /** Чем кончилась последняя заявка из формы; живёт, пока игрок не начал следующую. */
-  orderPlaced: string | null;
+  /**
+   * Чем кончилась последняя заявка из формы; живёт, пока игрок не начал следующую. `bought` — купленное сразу: оно
+   * легло в сейф, и забрать его на базу можно прямо из сообщения (bigplan 77).
+   */
+  orderPlaced: { text: string; bought: { resource: TradeResourceType; amount: string } | null } | null;
+  /** Заявка отправляется. Не isLoading: тот поднимает и загрузка цен, и кнопка мигала «Отправляем…» сама собой. */
+  orderSending: boolean;
 }
 
 interface MarketActions {
   // Загрузка данных
-  fetchOrders: (resource?: TradeResourceType, type?: OrderType) => Promise<void>;
   fetchMyOrders: () => Promise<void>;
   fetchOrderBook: (resource: TradeResourceType) => Promise<void>;
+  fetchTradedGoods: () => Promise<void>;
   fetchTradeHistory: () => Promise<void>;
   fetchPrices: () => Promise<void>;
   /** История цены ресурса для графика (Scens/19, этап 6); ключ — ресурс. */
@@ -175,6 +185,8 @@ interface MarketActions {
   
   // Ордера
   createOrder: () => Promise<boolean>;
+  /** Забрать на базу то, что купила последняя заявка. */
+  takeBought: () => Promise<VaultOpResult>;
   cancelOrder: (orderId: string) => Promise<boolean>;
   
   // Гильдии
@@ -286,11 +298,11 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   isLoading: false,
   error: null,
   
-  orders: [],
   myOrders: [],
-  ordersTotal: 0,
+  myOrdersLoaded: false,
   
   orderBook: null,
+  tradedGoods: null,
   selectedResource: null,
   
   tradeHistory: [],
@@ -340,56 +352,48 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   orderFormQuantity: '',
   orderFormPrice: '',
   orderPlaced: null,
+  orderSending: false,
 
   // ==========================================
   // ЗАГРУЗКА ДАННЫХ
   // ==========================================
   
-  fetchOrders: async (resource, type) => {
-    set({ isLoading: true, error: null });
-    try {
-      const result = await api.getMarketOrders({ resource, type });
-      if (result.ok) {
-        set({ orders: result.orders, ordersTotal: result.total });
-      } else {
-        set({ error: errorText(result, 'Не удалось загрузить заявки') });
-      }
-    } catch (e) {
-      set({ error: String(e) });
-    } finally {
-      set({ isLoading: false });
-    }
-  },
-  
+  /*
+   * Свои заявки, книга и сводка перечитываются сами, пока открыта вкладка. Общие `isLoading` и `error` они не трогают:
+   * раз в десять секунд полоска мигала, кнопка писала «Отправляем…», а прочитанная ошибка стиралась (bigplan 77).
+   * Первая загрузка не удалась — говорим; дальше на экране остаётся прежнее, а следующий опрос через секунды.
+   */
   fetchMyOrders: async () => {
-    set({ isLoading: true, error: null });
     try {
       const result = await api.getMyOrders();
-      if (result.ok) {
-        set({ myOrders: result.orders });
-      } else {
-        set({ error: errorText(result, 'Не удалось загрузить ваши заявки') });
-      }
+      if (result.ok) set({ myOrders: result.orders, myOrdersLoaded: true });
+      else if (!get().myOrdersLoaded) set({ error: errorText(result, 'Не удалось загрузить ваши заявки') });
     } catch (e) {
-      set({ error: String(e) });
-    } finally {
-      set({ isLoading: false });
+      if (!get().myOrdersLoaded) set({ error: String(e) });
     }
   },
   
   fetchOrderBook: async (resource) => {
-    set({ isLoading: true, error: null, selectedResource: resource });
+    set({ selectedResource: resource });
+    const shown = () => get().orderBook?.resource === resource;
+    // Пока ждали ответ, могли выбрать другой товар: его книгу прежним ответом не затираем.
+    const current = () => get().selectedResource === resource;
     try {
       const result = await api.getOrderBook(resource);
-      if (result.ok) {
-        set({ orderBook: result.orderBook });
-      } else {
-        set({ error: errorText(result, 'Не удалось загрузить заявки игроков') });
-      }
+      if (!current()) return;
+      if (result.ok) set({ orderBook: result.orderBook });
+      else if (!shown()) set({ error: errorText(result, 'Не удалось загрузить заявки игроков') });
     } catch (e) {
-      set({ error: String(e) });
-    } finally {
-      set({ isLoading: false });
+      if (current() && !shown()) set({ error: String(e) });
+    }
+  },
+
+  fetchTradedGoods: async () => {
+    try {
+      const result = await api.getTradedGoods();
+      if (result.ok) set({ tradedGoods: result.resources ?? [] });
+    } catch {
+      // Связи нет — об этом скажет книга заявок рядом; сводка останется прежней.
     }
   },
   
@@ -497,7 +501,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       return false;
     }
 
-    set({ isLoading: true, error: null, orderPlaced: null });
+    set({ orderSending: true, error: null, orderPlaced: null });
     try {
       /*
        * ЭСКРОУ ПРОВЕРЯЕТСЯ ДО ОТПРАВКИ.
@@ -548,7 +552,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         }
         // Обновляем списки
         get().fetchMyOrders();
-        get().fetchOrders(orderFormResource);
+        get().fetchTradedGoods();
         if (get().selectedResource === orderFormResource) {
           get().fetchOrderBook(orderFormResource);
         }
@@ -556,9 +560,14 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchVault();
         // Чистим только количество: сброс всей формы превращал «Продать» в «Купить» и терял ресурс (bigplan 73).
         const sent = { type: orderFormType, quantity: parsedQuantity.amount, pricePerUnit: parsedPrice.amount };
+        const placed = { ...sent, ...result.order };
+        const filled = placed.quantityFilled ?? '0';
         set({
           orderFormQuantity: '',
-          orderPlaced: orderPlacedText({ ...sent, ...result.order }, tradeResourceLabel(orderFormResource)),
+          orderPlaced: {
+            text: orderPlacedText(placed, tradeResourceLabel(orderFormResource)),
+            bought: placed.type === 'buy' && D(filled).gt(0) ? { resource: orderFormResource, amount: filled } : null,
+          },
         });
         return true;
       } else {
@@ -569,8 +578,24 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       set({ error: String(e) });
       return false;
     } finally {
-      set({ isLoading: false });
+      set({ orderSending: false });
     }
+  },
+
+  takeBought: async () => {
+    const bought = get().orderPlaced?.bought;
+    if (!bought) return { ok: false, message: 'Забирать нечего.' };
+    const result = await get().withdrawFromVault(bought.resource, bought.amount);
+    // Не влезло на склад — остаток ждёт в сейфе, и второй раз отсюда его не забирают: в сообщении стояла бы не та сумма.
+    if (result.ok) {
+      set({
+        orderPlaced: {
+          text: result.warning ?? `На складе базы: ${tradeResourceLabel(bought.resource)}, ${amountInText(bought.amount)}.`,
+          bought: null,
+        },
+      });
+    }
+    return result;
   },
   
   cancelOrder: async (orderId) => {
@@ -579,6 +604,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       const result = await api.cancelOrder(orderId);
       if (result.ok) {
         get().fetchMyOrders();
+        get().fetchTradedGoods();
         // Неисполненный остаток эскроу вернулся locked -> available.
         get().fetchVault();
         return true;
@@ -904,6 +930,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   depositToVault: async (resource, amount) => {
     // Выпуск ×10 «Творческого режима» на общую биржу не уходит (аудит 12.2026, п. 68). Вывод открыт.
     if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return { ok: false, message: SANDBOX_DEPOSIT_REFUSED };
+    // Партия из файла другой игры: последнее слово за сервером, здесь — чтобы ответить словами сразу (bigplan 77).
+    if (getSaveSession().fileRun) return { ok: false, message: FILE_RUN_DEPOSIT_REFUSED };
     const parsed = parseAmountInput(amount);
     if ('error' in parsed) return { ok: false, message: parsed.error };
     if (!isKnownGameResource(resource)) {
@@ -1101,12 +1129,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       await get().fetchOffers();
       await get().fetchVault();
       get().fetchVaultLedger();
-      return {
-        ok: true,
-        // Обмен произошёл ВНУТРИ сейфа: в игровое состояние товар попадёт
-        // только после вывода, и игрок должен это понимать.
-        warning: 'Товар зачислен в сейф биржи. Чтобы пустить его в дело, заберите на базу во вкладке «Сейф».',
-      };
+      // Обмен произошёл ВНУТРИ сейфа: на базу товар попадёт только после вывода — об этом говорит панель, со ссылкой.
+      return { ok: true };
     } catch (e) {
       set({ offersError: String(e) });
       return { ok: false, message: String(e) };

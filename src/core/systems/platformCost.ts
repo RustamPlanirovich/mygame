@@ -32,6 +32,9 @@ export const PLATFORM_INFLUENCE_COST = balanceNumber({
   step: 100,
 });
 
+/** С чем платформа появляется: отсюда берут и постройка, и прогноз «сколько турелей понадобится». */
+export const NEW_PLATFORM_HULL = { hp: 1000, armor: 200 } as const;
+
 const repairRate = (part: string, label: string, value: number) =>
   balanceNumber({
     key: `platform.repair_${part}`,

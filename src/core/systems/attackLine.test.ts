@@ -4,7 +4,7 @@ import { useGameStore } from '../../features/gameStore';
 import type { Enemy, GameState } from '../gameTypes';
 import { MAP_DEFINITIONS } from '../constants/maps';
 import { D } from '../math/format';
-import { attackLine } from './attackLine';
+import { attackLine, waveOutcome } from './attackLine';
 
 const S = () => useGameStore.getState();
 const NOW = 1_800_000_000_000;
@@ -72,5 +72,19 @@ describe('строка об атаке', () => {
   it('корпус разбит — так и сказано', () => {
     attack(1, 12, { baseHp: D(0), wave: { power: 1, hullLost: 100, soft: false } });
     expect(line()).toMatchObject({ text: 'Атака · 12с · корпус разбит', tone: 'danger' });
+  });
+});
+
+describe('исход рядом с отсчётом (bigplan 77)', () => {
+  const next = (verdict: 'holds' | 'leaks' | 'breaks', hullLost: number) => ({ verdict, outcome: { leaked: 0, total: 5, hullLost } });
+
+  it('держит — спокойно, задет — жёлтым, пробит — красным', () => {
+    expect(waveOutcome(next('holds', 0.4), 100)).toEqual({ text: 'держим', tone: 'calm' });
+    expect(waveOutcome(next('leaks', 11.2), 100)).toEqual({ text: 'корпус −12', tone: 'warning' });
+    expect(waveOutcome(next('breaks', 64), 100)).toEqual({ text: 'корпус −64', tone: 'danger' });
+  });
+
+  it('корпус не теряет больше, чем в нём есть', () => {
+    expect(waveOutcome(next('breaks', 119), 100).text).toBe('корпус −100');
   });
 });

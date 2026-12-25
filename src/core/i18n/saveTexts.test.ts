@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { clockText, copyName, gameTitle, partyLine, versionNote, whenText, type PartySummary } from './saveTexts';
+import {
+  clockText, copyName, fileCopyName, gameTitle, newGameName, partyLine, saveFileName, tabCopyName, versionCopyName, versionNote, whenText,
+  type PartySummary,
+} from './saveTexts';
 
 const party: PartySummary = { chapter: 3, buildings: 35, credits: '96543.21', qp: 8, sandbox: false };
 
@@ -15,6 +19,14 @@ describe('партия одной строкой', () => {
     expect(partyLine({ ...party, chapter: null, credits: null })).toBe('35 зданий');
     expect(partyLine({ ...party, credits: '7.9' })).toBe('Глава 3 · 35 зданий · 7 ₡');
     expect(partyLine({ ...party, qp: 0 }, { money: false })).toBe('Глава 3 · 35 зданий');
+  });
+
+  it('у прежней версии — ещё QP и наигранное: по главе и зданиям соседние не различить (bigplan 77)', () => {
+    expect(partyLine({ ...party, playedSeconds: 7500 }, { full: true })).toMatch(/^Глава 3 · 35 зданий · 96\.54K ₡ · 8 QP · наиграно 2/);
+    expect(partyLine({ ...party, playedSeconds: 7500 })).not.toMatch(/QP|наиграно/);
+    // Меньше минуты и «сервер не сказал» — молчим, а не «наиграно 0».
+    expect(partyLine({ ...party, playedSeconds: 20 }, { full: true })).not.toContain('наиграно');
+    expect(partyLine({ ...party, playedSeconds: null }, { full: true })).not.toContain('наиграно');
   });
 
   it('песочница называется песочницей, а не главой', () => {
@@ -55,8 +67,40 @@ it('имя игры дня — с русской датой, остальные 
 it('причина версии названа, только когда она необычная', () => {
   expect(versionNote('autosave')).toBe('');
   expect(versionNote('takeover')).toBe('до перехода в другую партию');
+  expect(versionNote('prestige')).toBe('до престижа');
+  expect(versionNote('other_tab')).toBe('запись другой вкладки');
+  // Что открыли вместо этой партии, называет сервер; у старых записей имени нет.
+  expect(versionNote('open', 'копии «До налёта»')).toBe('перед открытием копии «До налёта»');
+  expect(versionNote('open', null)).toBe('перед открытием другой партии');
+});
+
+/** Все причины, которые умеет записать сервер, обязаны иметь слова: молчащая версия ничем не лучше прежней «takeover». */
+it('у каждой необычной причины сервера есть слова (bigplan 77)', () => {
+  const server = ['saves.js', 'save-history.js'].map((file) => readFileSync(new URL(`../../../server/${file}`, import.meta.url), 'utf8')).join('');
+  for (const reason of ['open', 'other_tab', 'overwrite', 'prestige', 'ascension', 'sandbox', 'sandbox_exit', 'restart']) {
+    expect(server, reason).toContain(`'${reason}'`);
+    expect(versionNote(reason), reason).not.toBe('');
+  }
 });
 
 it('имя копии называет главу и время', () => {
-  expect(copyName(3, new Date(2026, 11, 24, 9, 5).getTime())).toBe('Глава 3, 24.12 в 09:05');
+  const at = new Date(2026, 11, 24, 9, 5).getTime();
+  expect(copyName(3, at)).toBe('Глава 3, 24.12 в 09:05');
+  expect(tabCopyName(at)).toBe('С этой вкладки, 24.12 в 09:05');
+  expect(fileCopyName(at)).toBe('Из файла, 24.12 в 09:05');
+  expect(versionCopyName(new Date(at).toISOString())).toBe('Версия 24.12 в 09:05');
+});
+
+describe('имена, которые игра придумывает сама (bigplan 77)', () => {
+  it('новая игра: номер свободен, даже если прежние переименовали или удалили', () => {
+    expect(newGameName([])).toBe('Игра 1');
+    expect(newGameName(['Главная'])).toBe('Игра 2');
+    expect(newGameName(['Главная', 'Игра 3'])).toBe('Игра 4');
+  });
+
+  it('файл: игра, глава и время, без знаков, которых не принимает Windows', () => {
+    const at = new Date(2026, 11, 25, 19, 22).getTime();
+    expect(saveFileName('Главная', 5, at)).toBe('yggdrasil_Главная_глава-5_25.12.2026_19-22.json');
+    expect(saveFileName('Карта: «A/B\\C»?', 1, at)).not.toMatch(/[:/\\?*"<>|«»]/);
+  });
 });

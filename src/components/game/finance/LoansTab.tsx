@@ -26,7 +26,7 @@ function LoansTabImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (preset
       <MyDebts cash={cash} onTransfer={onTransfer} />
       <Tabs items={TABS} value={tab} onChange={setTab} />
       {tab === 'bank' && <BankLoans />}
-      {tab === 'players' && <BorrowFromPlayers />}
+      {tab === 'players' && <BorrowFromPlayers onTransfer={onTransfer} />}
       {tab === 'lent' && <LendToPlayers onTransfer={onTransfer} />}
     </div>
   );

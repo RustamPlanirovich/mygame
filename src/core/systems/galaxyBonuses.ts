@@ -203,7 +203,7 @@ export interface GalaxyBonusLine {
 
 export interface GalaxyBonusTotal extends GalaxyBonusLine {
   cap: number;
-  /** «+38% из 100%» */
+  /** «+38% (предел 100%)»: «из 100%» читалось как счёт, а не как потолок. */
   progress: string;
 }
 
@@ -270,7 +270,7 @@ function buildReport(galaxies: readonly ProceduralGalaxy[]): GalaxyBonusReport {
     const resource = resourceOf(key);
     if (resource) byResource[resource] = 1 + share;
     else total[key as GalaxyBonusKind] = share;
-    totals.push({ ...line(key, share), cap, progress: `${signed(key, share)} из ${percent(cap)}` });
+    totals.push({ ...line(key, share), cap, progress: `${signed(key, share)} (предел ${percent(cap)})` });
   }
   return {
     contributions,

@@ -134,8 +134,42 @@ export function payRepeatable(
   };
 }
 
-/** «Скорость зданий базы +3 %» — эффект `levels` уровней словами. */
-export function repeatableEffectText(research: RepeatableResearch, levels: number): string {
-  const percent = Math.round(research.valuePerLevel * levels * 1000) / 10;
-  return `${research.effect.label} ${levels === 0 || percent === 0 ? '+0' : `${research.effect.less ? '−' : '+'}${percent}`} %`;
+/** Предел одного нажатия: цену без роста администратор может поставить любую. */
+const MAX_LEVELS_AT_ONCE = 1000;
+
+/**
+ * До `want` уровней разом, но не больше, чем хватает запаса и чем пускает предел круга (bigplan 77): с квадриллионом
+ * на счету каждый уровень был отдельным нажатием. `cost` — всё, что спишется, `next` — исследования после.
+ */
+export function repeatableBulk(
+  state: Pick<GameState, 'ascension' | 'repeatableResearch'>,
+  id: RepeatableResearchId,
+  stockOf: (key: RepeatableFundKey) => Decimal,
+  want: number,
+): { levels: number; cost: RepeatableFunds; next: RepeatableResearchState } {
+  const max = getMaxLevelPerAscension(state.ascension.ascensionCount);
+  let next = state.repeatableResearch;
+  let cost: RepeatableFunds = {};
+  let levels = 0;
+  while (levels < Math.min(want, MAX_LEVELS_AT_ONCE) && repeatableLevel(next, id) < max) {
+    const rest = Object.fromEntries(repeatableLines(next, id).filter((line) => line.left.gt(0)).map((line) => [line.key, line.left])) as RepeatableFunds;
+    const total = addFunds(cost, rest);
+    if ((Object.entries(total) as Array<[RepeatableFundKey, Decimal]>).some(([key, amount]) => amount.gt(stockOf(key)))) break;
+    const paid = payRepeatable(next, id, rest);
+    if (!paid || paid.raisedTo === null) break;
+    next = paid.next;
+    cost = total;
+    levels += 1;
+  }
+  return { levels, cost, next };
 }
+
+/** «+3 %» — сколько дают `levels` уровней. */
+export function repeatablePercentText(research: RepeatableResearch, levels: number): string {
+  const percent = Math.round(research.valuePerLevel * levels * 1000) / 10;
+  return `${levels === 0 || percent === 0 ? '+0' : `${research.effect.less ? '−' : '+'}${percent}`} %`;
+}
+
+/** «Скорость зданий базы +3 %» — эффект `levels` уровней словами. */
+export const repeatableEffectText = (research: RepeatableResearch, levels: number): string =>
+  `${research.effect.label} ${repeatablePercentText(research, levels)}`;

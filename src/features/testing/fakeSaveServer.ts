@@ -18,7 +18,11 @@ export interface FakeRow {
   data: any;
   /** Какие операции сейфа учтены в `data`. */
   vaultSeq?: number;
+  /** Партия из файла другой игры: взнос закрыт до престижа (server/file-run.js). */
+  fileRun?: { prestiges: number; ascensions: number } | null;
 }
+
+const prestigesOf = (data: any): number => Number(data?.prestige?.prestigeCount) || 0;
 
 /** Что сделать с очередным запросом вместо обычного ответа. */
 export type Failure =
@@ -63,6 +67,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     revision: row.revision,
     writerId: row.writerId,
     updatedAt: '2026-12-23T10:00:00.000Z',
+    fileRun: row.fileRun ?? null,
     ...seqOf(row.slotId),
   });
   const working = (slotId: number) => state.rows.filter((r) => r.slotId === slotId && r.type === 'auto').at(-1) ?? null;
@@ -141,9 +146,9 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     let row = working(slotId);
     if (row) {
       state.history.push({ ...row });
-      Object.assign(row, { data, writerId: b.writerId, revision: row.revision + 1, vaultSeq });
+      Object.assign(row, { data, writerId: b.writerId, revision: row.revision + 1, vaultSeq, fileRun: copy.fileRun });
       touch(row);
-    } else row = addRow({ slotId, writerId: b.writerId, data, vaultSeq });
+    } else row = addRow({ slotId, writerId: b.writerId, data, vaultSeq, fileRun: copy.fileRun });
     for (const change of changes as any[]) {
       const amount = Number(change.toVault ?? -(change.fromVault ?? 0));
       if (!amount) continue;
@@ -152,7 +157,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
       state.vaultOps.set(['undo', vaultSeq, change.resource].join('-'), { kind, resource: change.resource, amount: String(Math.abs(amount)), slotId, vaultSeq });
     }
     state.vaultSeq.set(slotId, vaultSeq);
-    return reply({ ok: true, save: { id: row.id, revision: row.revision, data }, slotId, vaultSeq, vaultChanges: changes });
+    return reply({ ok: true, save: { id: row.id, revision: row.revision, data, fileRun: row.fileRun ?? null }, slotId, vaultSeq, vaultChanges: changes });
   };
 
   const put = (b: any): Response => {
@@ -163,6 +168,9 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     const slotId = b.slotId ?? state.currentSlotId;
     if (slotId === null) return reply({ ok: false, error: 'NO_CURRENT_SLOT' }, 409);
     if (!slots.has(slotId)) return reply({ ok: false, error: 'SLOT_NOT_FOUND' }, 404);
+    const ownFile = b.fileMark?.slotId === slotId;
+    const brought = b.fileMark === undefined ? b.fileRun : ownFile ? b.fileMark.fileRun : { prestiges: prestigesOf(b.data), ascensions: 0 };
+    const fileRunAfter = (known: FakeRow['fileRun']) => (known && prestigesOf(b.data) <= known.prestiges ? known : null);
     const accept = (row: FakeRow) => {
       if (op) {
         const vaultSeq = (state.vaultSeq.get(slotId) ?? 0) + 1;
@@ -170,12 +178,17 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
         state.vaultOps.set(op.id, { ...op, slotId, saveId: row.id, revision: row.revision, vaultSeq });
       }
       row.vaultSeq = b.saveType === 'manual' ? b.vaultSeq : state.vaultSeq.get(slotId) ?? 0;
-      const save = { id: row.id, revision: row.revision };
+      const save = { id: row.id, revision: row.revision, fileRun: row.fileRun ?? null };
       return reply({ ok: true, save, slotId, ...seqOf(slotId), ...(op ? { vaultOp: state.vaultOps.get(op.id) } : {}) });
     };
     const named = state.rows.find((r) => r.id === b.saveId && r.slotId === slotId) ?? null;
     const row = b.saveType === 'manual' ? named : named?.type === 'auto' ? named : working(slotId);
+    if (!row && b.saveType === 'manual' && state.rows.some((r) => r.slotId === slotId && r.type === 'manual' && r.name === b.name)) {
+      return reply({ ok: false, error: 'SAVE_NAME_EXISTS' }, 409);
+    }
     if (row) {
+      const fileRun = fileRunAfter(b.saveType === 'manual' || b.takeover ? brought : (row.fileRun ?? brought));
+      if (op?.kind === 'deposit' && fileRun) return reply({ ok: false, error: 'FILE_RUN_DEPOSIT' }, 400);
       if (b.saveType === 'auto' && b.baseRevision === undefined) return reply({ ok: false, error: 'REVISION_REQUIRED' }, 409);
       if (b.baseRevision !== undefined && b.baseRevision !== row.revision) {
         return reply({ ok: false, error: 'SAVE_OUTDATED', ...describe(row) }, 409);
@@ -188,14 +201,15 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
       }
       const refusal = op ? moveVault(b.data, op) : null;
       if (refusal) return reply({ ok: false, error: refusal, message: refusal }, 409);
-      if (b.takeover) state.history.push({ ...row });
-      Object.assign(row, { data: b.data, writerId: b.writerId ?? null, revision: row.revision + 1 });
+      // Новый забег сервер узнаёт сам и прежнюю станцию откладывает без просьбы (save-history.js, restartReason).
+      if (b.takeover || prestigesOf(b.data) !== prestigesOf(row.data)) state.history.push({ ...row });
+      Object.assign(row, { data: b.data, writerId: b.writerId ?? null, revision: row.revision + 1, fileRun });
       touch(row);
       return accept(row);
     }
     const refusal = op ? moveVault(b.data, op) : null;
     if (refusal) return reply({ ok: false, error: refusal, message: refusal }, 409);
-    const created = addRow({ slotId, type: b.saveType, name: b.name ?? 'авто', writerId: b.writerId ?? null, data: b.data });
+    const created = addRow({ slotId, type: b.saveType, name: b.name ?? 'авто', writerId: b.writerId ?? null, data: b.data, fileRun: fileRunAfter(brought) });
     return accept(created);
   };
 
@@ -203,6 +217,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     const slotId = Number(query.get('slotId')) || state.currentSlotId;
     if (method === 'PUT' && path === '/api/saves') return put(body);
     if (path === '/api/saves/latest/manual') {
+      if (slotId !== null && !slots.has(slotId)) return reply({ ok: false, error: 'SLOT_NOT_FOUND' }, 404);
       if (slotId === null) return reply({ ok: false, error: 'NO_CURRENT_SLOT' }, 404);
       const last = state.rows.filter((r) => r.slotId === slotId).at(-1);
       // Прежний сервер про `empty` не знает и отвечает 404 — вкладка обязана понять оба ответа.
@@ -246,7 +261,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     if (restored && method === 'POST') {
       const version = state.history[Number(restored[1]) - 1];
       if (!version) return reply({ ok: false, error: 'HISTORY_NOT_FOUND' }, 404);
-      const row = addRow({ ...version, id: nextId++, type: 'manual', name: 'Из истории' });
+      const row = addRow({ ...version, id: nextId++, type: 'manual', name: body?.name ?? 'Из истории' });
       return reply({ ok: true, save: { id: row.id, name: row.name }, slotId: row.slotId });
     }
     const one = path.match(/^\/api\/saves\/(\d+)$/);

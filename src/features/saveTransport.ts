@@ -5,7 +5,10 @@
  * держал замок записи, и автосейв молчал до перезагрузки), а большое тело сжимается.
  */
 import { getAuthHeaders } from '../utils/settingsApi';
-import { asVaultSeq, parseSnapshot, type LocalSnapshot, type VaultChange, type VaultOp, type WorkingInfo } from './savePolicy';
+import {
+  asFileRun, asVaultSeq, parseSnapshot,
+  type FileRun, type LocalSnapshot, type VaultChange, type VaultMark, type VaultOp, type WorkingInfo,
+} from './savePolicy';
 
 /** Сейв без сжатия — до мегабайта: на 100 кбит/с 500 КБ едут 40 с. Сервер ждёт запись 180 с. */
 const SAVE_TIMEOUT_MS = 150_000;
@@ -76,6 +79,10 @@ export interface PutSaveBody {
   /** Какие операции сейфа учтены в `data` и какую провести вместе с записью. */
   vaultSeq?: number;
   vaultOp?: VaultOp;
+  /** Отметка записываемой партии. Обязательна: без неё сервер считает вкладку прежней сборкой. */
+  fileRun: FileRun | null;
+  /** Копия — из файла: по его отметке сервер решает, своя это партия или чужая. null — отметки в файле нет. */
+  fileMark?: VaultMark | null;
 }
 
 export async function putSave(payload: PutSaveBody, playerWaits = false): Promise<Reply> {
@@ -136,6 +143,7 @@ export function readWorking(raw: any): WorkingInfo | null | undefined {
     writerId: typeof raw.writerId === 'string' ? raw.writerId : null,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
     vaultSeq: asVaultSeq(raw.vaultSeq),
+    fileRun: asFileRun(raw.fileRun),
   };
 }
 
@@ -153,7 +161,7 @@ export const getSave = (saveId: number): Promise<Reply> =>
  */
 export const openSave = (
   saveId: number,
-  body: { slotId?: number; writerId: string; accepted?: VaultChange[] },
+  body: { slotId?: number; writerId: string; accepted?: VaultChange[]; detail?: string },
 ): Promise<Reply> =>
   request(
     `/api/saves/${saveId}/open`,
@@ -172,8 +180,10 @@ export const openSave = (
 export interface SaveVersion {
   id: number;
   revision: number;
-  /** Почему отложена: autosave, takeover, overwrite. */
+  /** Почему отложена; слова — versionNote (core/i18n/saveTexts.ts). */
   reason: string;
+  /** Что открывали поверх неё: «копии „До вклада“». */
+  detail?: string | null;
   savedAt: string;
 }
 
@@ -191,10 +201,12 @@ export async function getSaveHistory(saveId: number): Promise<{ ok: true; histor
 /** Вернуть версию отдельной ручной копией. Рабочая партия остаётся как была. */
 export async function restoreSaveVersion(
   historyId: number,
+  /** Имя по часам игрока: сервер написал бы время по своим. */
+  name: string,
 ): Promise<{ ok: true; saveId: number; name: string } | { ok: false; error: string }> {
   const reply = await request(
     `/api/saves/history/${historyId}/restore`,
-    { method: 'POST', headers: getAuthHeaders() },
+    { method: 'POST', headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) },
     SAVE_TIMEOUT_MS,
   );
   if ('error' in reply || reply.body?.ok !== true) return refusal(reply);

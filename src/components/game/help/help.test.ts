@@ -399,6 +399,17 @@ describe('справочник зданий', () => {
     expect(byId.get('nuclear_power_plant')!.group).toBe('energy');
   });
 
+  it('культура — своей группой, со ставками и со своим замком, а не «с начала партии» (bigplan 77)', () => {
+    const real = new Map(buildBuildingReference(BUILDINGS_WITH_PROXIMITY).map((b) => [b.id, b]));
+    const library = real.get('library_mk1')!;
+    expect(library.group).toBe('culture');
+    expect(library.culture).toBe('Культура +2.00/с · ОИ +0.50/с · Счастье +2');
+    expect(library.opens).toEqual(['глава 3']);
+    expect(real.get('museum_mk1')!.opens).toEqual(['глава 3', '3-й уровень культуры']);
+    // Первое здание игры не ждёт ничего.
+    expect(real.get('generator_mk1')).toMatchObject({ opens: [], culture: null, unlockTechName: null });
+  });
+
   it('различает пассивный и активный расход энергии', () => {
     const miner = buildingFacts(catalog()[0]);
     expect(miner.passiveEnergy?.eq(D(1.8))).toBe(true);

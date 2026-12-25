@@ -100,6 +100,20 @@ describe('взнос', () => {
     expect(S().prestige.lifetimeQuantumPoints).toBe(500);
   });
 
+  it('несколько уровней одним нажатием: списано ровно столько, сколько стоили бы по одному (bigplan 77)', () => {
+    wallet(1e9, 5_000);
+    for (let i = 0; i < 4; i++) S().fundRepeatableResearch('automation_efficiency', { credits: D(1e9) });
+    const byOne = 1e9 - S().currency.credits.toNumber();
+    useGameStore.setState((s) => ({ repeatableResearch: { ...s.repeatableResearch, researches: {} } }));
+    wallet(1e9, 5_000);
+    S().raiseRepeatableResearch('automation_efficiency', 4);
+    expect(level('automation_efficiency')).toBe(4);
+    expect(1e9 - S().currency.credits.toNumber()).toBe(byOne);
+    S().raiseRepeatableResearch('quantum_computing', Infinity);
+    expect(level('quantum_computing')).toBeGreaterThan(1);
+    expect(S().prestige.availableQuantumPoints).toBeGreaterThanOrEqual(0);
+  });
+
   it('до вознесения и в песочнице не принимается', () => {
     wallet(1e9);
     useGameStore.setState((s) => ({ maps: { ...s.maps, currentMapId: SANDBOX_MAP_ID as MapId } }));
@@ -109,6 +123,7 @@ describe('взнос', () => {
       ascension: { ...s.ascension, unlocks: { ...s.ascension.unlocks, infiniteResearch: false } },
     }));
     S().fundRepeatableResearch('automation_efficiency', { credits: D(1e9) });
+    S().raiseRepeatableResearch('automation_efficiency', 10);
     expect(level('automation_efficiency')).toBe(0);
     expect(S().currency.credits.toNumber()).toBe(1e9);
   });

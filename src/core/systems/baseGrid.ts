@@ -22,6 +22,12 @@ import type { MapId } from '../gameTypes.maps';
 import { getMapDefinition } from '../constants/maps';
 import { INITIAL_RESOURCES } from '../constants/initialState';
 
+interface BaseGridPos {
+  width: number;
+  height: number;
+  basePos?: GridCoord | null;
+}
+
 /**
  * Клетка базы. На свежем поле — центр карты; после расширения сектора — там, где база стояла.
  *
@@ -29,8 +35,13 @@ import { INITIAL_RESOURCES } from '../constants/initialState';
  * по диагонали — база переезжала на место, где уже могло стоять здание, а радиусы энергосети
  * и логистики сдвигались вместе с ней. Поэтому расширение закрепляет прежнюю клетку
  * (`grid.basePos`, см. ensureGridSize), а центр — только значение по умолчанию.
+ *
+ * Сетка без поля `basePos` в типе не проходит проверку: инспектор собирал свою копию без него, и карточка
+ * базы молча уезжала в центр поля (bigplan 77). Базы нет намеренно — пишите `basePos: null`.
  */
-export const getBasePos = (grid: { width: number; height: number; basePos?: GridCoord | null }): GridCoord => {
+export const getBasePos = <G extends BaseGridPos>(
+  grid: G & ('basePos' extends keyof G ? unknown : { basePos: GridCoord | null }),
+): GridCoord => {
   const pinned = grid.basePos;
   if (
     pinned &&
@@ -92,7 +103,7 @@ export const generateDeposits = (
   generateDepositField({
     width,
     height,
-    base: getBasePos({ width, height }),
+    base: getBasePos({ width, height, basePos: null }),
     ratePerSecond: depositRateOf,
     types: options.types,
     coverage: options.coverage,

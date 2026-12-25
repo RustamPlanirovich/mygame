@@ -38,6 +38,11 @@ const tradeableIn = (amounts: Building['consumption']): TradeResourceType[] =>
     .filter(([resource, amount]) => amount.gt(0) && isTradeable(resource))
     .map(([resource]) => resource as TradeResourceType);
 
+/** Есть ли зданию чем торговать за энергию. Нет ни этого, ни режимов — и вкладки «Настройки» нет (bigplan 77). */
+export const hasTileTrade = (building: Pick<Building, 'consumption' | 'production'>, policy: TilePolicy | undefined): boolean =>
+  tradeableIn(building.consumption).length + tradeableIn(building.production).length > 0 ||
+  Object.values(policy ?? {}).some((sides) => sides?.import || sides?.export);
+
 export function tileTrade(
   building: Pick<Building, 'consumption' | 'production'>,
   policy: TilePolicy | undefined,

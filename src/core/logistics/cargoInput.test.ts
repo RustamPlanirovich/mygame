@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCargoAmount, planCargo, destinationRoom, fitCargoToDestination } from './cargoInput';
+import { parseCargoAmount, planCargo, destinationRoom, fitCargoToDestination, incomingCargo } from './cargoInput';
 import { D } from '../../utils/bigNumber';
 import type { ResourceState, ResourceType } from '../gameTypes';
 
@@ -83,6 +83,26 @@ describe('destinationRoom', () => {
 
   it('ресурса нет на складе приёмника — влезет 0: разгрузка теряет такой груз целиком', () => {
     expect(destinationRoom(dest({ ore: ['0', '1000'] }), 'ice')!.eq(0)).toBe(true);
+  });
+});
+
+describe('караван уже едет туда же (bigplan 77)', () => {
+  const going = (toId: string, gasoline: number, status: 'traveling' | 'under_attack' | 'delivered' | 'destroyed' = 'traveling') => ({
+    toId,
+    status,
+    cargo: { gasoline: D(gasoline) },
+  });
+
+  it('его груз занимает место, чужие рейсы и доехавшие — нет', () => {
+    const incoming = incomingCargo([going('p2', 200), going('p2', 50, 'under_attack'), going('p1', 40), going('p2', 9, 'delivered'), going('p2', 9, 'destroyed')], 'p2');
+    expect(incoming.gasoline!.toNumber()).toBe(250);
+    expect(destinationRoom(dest({ gasoline: ['0', '300'] }), 'gasoline', incoming)!.toNumber()).toBe(50);
+    expect(destinationRoom(dest({ gasoline: ['100', '300'] }), 'gasoline', incoming)!.toNumber()).toBe(0);
+  });
+
+  it('второй такой же рейс предупреждает, что груз сгорит', () => {
+    const [fit] = fitCargoToDestination([['gasoline', D(300)]], dest({ gasoline: ['0', '300'] }), { gasoline: D(300) });
+    expect(fit.excess.toNumber()).toBe(300);
   });
 });
 

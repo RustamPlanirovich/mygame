@@ -29,8 +29,8 @@ import { bankFacts, serializeFinance, hydrateFinance, registerGameCreditsAdapter
 import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
-import { getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
-import { saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultOp } from './savePolicy';
+import { forgetTabSlot, getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession, recallTabSlot } from './saveRevision';
+import { isReadableSave, saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultMark, type VaultOp } from './savePolicy';
 import { createSaveWriter, type VaultTransfer } from './saveWriter';
 import { holdForVault, settleVaultOp, vaultOutcomeNotice, withVaultHold } from './vaultBridge';
 import { dropSnapshot, getSave, openSave, putSave, writeSnapshot } from './saveTransport';
@@ -92,7 +92,7 @@ import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
 import { BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, countEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
 import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
-import { ASCENSION_UPGRADES, ascensionMultipliersFor, ascensionRunMultipliers, ascensionStatus, ascensionUnlocksFor } from '../core/constants/ascension';
+import { ASCENSION_UPGRADES, ascensionGain, ascensionMultipliersFor, ascensionRunMultipliers, ascensionStatus, ascensionUnlocksFor } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
 import { freshSubjects, markPrologueSeen, obsoleteLines, rearmedKeys, saidKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
@@ -108,7 +108,7 @@ import {
   freshTraderDemand,
   quoteTraderSale,
 } from '../core/constants/npcTrader';
-import { canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeRunMultipliers, prestigeUpgradeCost, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
+import { canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeLevelsFor, prestigeRunMultipliers, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
 import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpgradeCost, shouldDropArtifactFromGalaxy, generateGalaxyArtifact } from '../utils/artifactHelpers';
 import {
   canClaimDailyReward,
@@ -122,7 +122,7 @@ import {
 import { describeGrantedReward, energyWithinRoom, settleResourceReward, type SettledReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses } from '../utils/repeatableResearchHelpers';
-import { canFundRepeatable, payRepeatable, planRepeatablePayment, repeatableLines, repeatableStock } from '../core/systems/repeatableFunding';
+import { canFundRepeatable, payRepeatable, planRepeatablePayment, repeatableBulk, repeatableLines, repeatableStock } from '../core/systems/repeatableFunding';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
@@ -184,8 +184,9 @@ import { BROKER_KEEP_SHARE, baseBrokerMeter, createBrokerMeter, noteBrokerSales 
 import { dueAfterAway } from '../core/systems/afterAway';
 import { ordinaryOutput } from '../core/systems/signalReward';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
+import { baseOutputValue, noteOutputValue } from '../core/systems/outputValue';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
-import { startBonusNow } from '../core/systems/runStart';
+import { boughtUpgrades, runStartNow, runStartOf } from '../core/systems/runStart';
 import { netRatePerSecond } from '../core/systems/netRate';
 import {
   buyUnitPrice,
@@ -199,12 +200,10 @@ import {
 } from '../core/systems/marketPrice';
 import { buildingGateOf } from '../core/systems/buildingAccess';
 import { isSpotBuyOpen } from '../core/systems/spotMarket';
-import { buyOrderCollateral, returnSaleCollateral, settleLimitOrders, type SoldOverflow } from '../core/systems/marketOrders';
+import { buyOrderCollateral, closedOrderNotice, returnSaleCollateral, settleLimitOrders, type ClosedOrder, type SoldOverflow } from '../core/systems/marketOrders';
+import { deliverContracts, deliveryText } from '../core/systems/contractDelivery';
 import {
-  contractCredits,
-  speedBonusText,
   createContract,
-  hasSpeedBonus,
   lateGoodsOutput,
   type ContractInput,
   type MarketView,
@@ -220,6 +219,7 @@ import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFull
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay, recordEvents } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
+import { bulkSettingsNotice, copySettings, hasWorkMode, modeOf, siblingsOf, spreadMode } from '../core/systems/bulkSettings';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
@@ -247,7 +247,9 @@ import {
 } from '../core/systems/adminGrant';
 import { computeOfflineMining } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
-import { computePlatformTick } from '../core/systems/platformProduction';
+import { computePlatformTick, withoutDisabledTiles } from '../core/systems/platformProduction';
+import { gatherPlatformForce, restPlatformShield, stepPlatformFight } from '../core/systems/platformFight';
+import { platformBattle } from '../core/systems/platformSafety';
 import { fuelAdvice, isFuelOut } from '../core/systems/platformFuel';
 import { stepAutoTransport } from '../core/systems/platformExport';
 import {
@@ -256,11 +258,8 @@ import {
   countBaseDefense,
 } from '../core/systems/baseDefenseStatus';
 import {
-  applyPlatformDamage,
   computePlatformDefense,
-  computePlatformThreat,
   platformBuildLock,
-  platformDefenseDps,
   platformShieldMax,
 } from '../core/systems/platformDefense';
 import {
@@ -269,9 +268,9 @@ import {
   normalizePlatformEnemies,
   spawnPlatformWave,
 } from '../core/systems/platformWaves';
-import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
+import { NEW_PLATFORM_HULL, PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
 import { shipRepairCost } from '../core/systems/shipCost';
-import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
+import { platformLossMessage, platformTrophyText, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
   BASE_POST,
   FleetSession,
@@ -297,7 +296,8 @@ import {
 } from '../core/systems/caravanBattle';
 import { addBoost, boostEffects } from '../core/systems/activeBoosts';
 import { innovationGift } from '../core/systems/freeTechnology';
-import { canPlaceOnGrid } from '../core/systems/defensePlacement';
+import { rememberTrip } from '../core/logistics/caravanForm';
+import { gridRefusal } from '../core/systems/defensePlacement';
 import { hullOutputMultiplier } from '../core/systems/hullPenalty';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { fullResources } from '../core/systems/payback';
@@ -458,15 +458,20 @@ export async function writeSaveCopy(copy: {
   baseRevision?: number;
   data?: Record<string, unknown>;
   vaultSeq?: number;
+  /** Игра, когда партия вкладки не открылась и своего слота у неё ещё нет. */
+  slotId?: number;
+  /** Отметка файла (null — её в нём нет): по ней сервер решает, своя это партия или чужая (bigplan 77). */
+  fileMark?: VaultMark | null;
 }): Promise<{ ok: boolean; save?: any; error?: string }> {
   if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
-  const { loaded, slotId, vaultSeq } = getSaveSession();
+  const { loaded, slotId, vaultSeq, fileRun } = getSaveSession();
   // Копия стартовой заглушки базу не сотрёт, но игрок примет её за свою контрольную точку.
   if (!loaded && !copy.data) return { ok: false, error: 'NOT_LOADED' };
 
   const reply = await putSave({
     saveType: 'manual',
     ...(vaultSeq !== null ? { vaultSeq } : {}),
+    fileRun,
     ...copy,
     data: copy.data ?? buildSavePayload(),
     writerId: getWriterId(),
@@ -582,7 +587,7 @@ function collectRuleReadings(state: GameState): RuleReadings {
     happiness: state.culture?.happiness?.current ?? 100,
   };
 }
-import { getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter } from '../core/constants/maps';
+import { SANDBOX_MAP_ID, getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter } from '../core/constants/maps';
 import { baseEffectsOf, mapYield } from '../core/systems/mapBonuses';
 import { galaxyBonusReport, galaxyEffectsOf } from '../core/systems/galaxyBonuses';
 import { buildingCostMultiplierOf, nextCopyCost, runCostMultiplierOf } from '../core/systems/buildingPrice';
@@ -951,7 +956,7 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
    * в QP: у прокачанного игрока свежий забег начинается с сотен тысяч кредитов и тысяч
    * влияния, то есть кнопка «Престиж» снова была бы активна сразу после престижа.
    */
-  const runStart = getRunStartCurrency(state.prestige, state.ascension);
+  const runStart = runStartNow(state);
   /*
    * Планета тоже даёт стартовые кредиты: престиж с выбором планеты поднимает кредиты до её
    * минимума (mapRunPatch, keepEconomy). У «Творческого режима» это миллион — без этой
@@ -987,7 +992,7 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
       (tech) =>
         state.research.technologies[tech.id] &&
         tech.cost > 0 &&
-        !(state.prestige.upgrades['quantum_tech_unlock'] && tech.era <= 3),
+        !(runStart.technologies && tech.era <= 3),
     ).length,
     influence: runInfluence.lt(0) ? D(0) : runInfluence,
     megastructuresBuilt: Object.keys(state.megastructures.built).length,
@@ -1201,12 +1206,6 @@ const allTilesOf = (state: Pick<GameState, 'grid' | 'galaxies'>) => [
   state.grid.tiles,
   ...state.galaxies.platforms.map((p) => p.grid.tiles),
 ];
-
-/** Клетки платформы без выключенных вручную; выключенных нет — та же ссылка. */
-const withoutDisabledTiles = ({ tiles, tileDisabled }: GridState): Record<string, string> => {
-  if (!tileDisabled || !Object.values(tileDisabled).some(Boolean)) return tiles;
-  return Object.fromEntries(Object.entries(tiles).filter(([key]) => !tileDisabled[key]));
-};
 
 /** Сообщение о товаре с закрытой продажи, которому не хватило места на складе. */
 const orderOverflowNotice = (closed: 'истёк' | 'отменён', sold: SoldOverflow) => ({
@@ -1430,15 +1429,10 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (buildingId) {
       const current = get();
       const onPlatform = activeGridOf(current).kind === 'platform';
-      if (!canPlaceOnGrid(buildingId, onPlatform ? 'platform' : 'base')) {
-        const name = current.buildings.find((b) => b.id === buildingId)?.name ?? 'Это здание';
-        current.addNotification({
-          type: 'warning',
-          title: 'Здесь не работает',
-          message: onPlatform
-            ? `${name} защищает только главную базу — на платформе ставьте оборону платформы.`
-            : `${name} работает только на орбитальной платформе.`,
-        });
+      const name = current.buildings.find((b) => b.id === buildingId)?.name ?? 'Это здание';
+      const refusal = gridRefusal({ id: buildingId, name }, onPlatform ? 'platform' : 'base');
+      if (refusal) {
+        current.addNotification({ type: 'warning', title: 'Здесь не работает', message: refusal });
         return;
       }
     }
@@ -1870,86 +1864,45 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  // Complete a contract
-  completeContract: (contractId: string) => {
-    // Set inside set() and dispatched after it: calling addNotification from within a
-    // Zustand updater is setState-during-setState.
-    let queuedNotification: { type: 'success'; title: string; message: string } | null = null;
+  // Сдача контрактов: что уйдёт и что придёт, считает core/systems/contractDelivery.ts.
+  completeContract: (contractIds) => {
+    const ids = typeof contractIds === 'string' ? [contractIds] : contractIds;
+    // Уведомление — после set(): из апдейтера это был бы setState посреди setState.
+    let told: ReturnType<typeof deliveryText> | null = null;
 
     set((state) => {
       const contracts = state.market.contracts ?? [];
-      const contract = contracts.find(c => c.id === contractId);
-      if (!contract) return state;
-      
-      // Check if player has required resources
       let buffers = state.grid.buffers;
-      for (const [resType, amount] of Object.entries(contract.requirements)) {
-        const rType = resType as ResourceType;
-        const have = getBuf(buffers, 'base', rType);
-        if (have.lt(amount)) return state; // Can't afford
+      const delivery = deliverContracts({
+        contracts: ids.flatMap((id) => contracts.find((c) => c.id === id) ?? []),
+        haveOf: (r) => getBuf(buffers, 'base', r),
+        market: contractMarketOf(state),
+        now: Date.now(),
+      });
+      if (delivery.done.length === 0) return state;
+      for (const [r, amount] of Object.entries(delivery.cargo) as Array<[ResourceType, Decimal]>) {
+        buffers = setBuf(buffers, 'base', r, getBuf(buffers, 'base', r).sub(amount).max(D(0)));
       }
-      
-      // Deduct resources
-      for (const [resType, amount] of Object.entries(contract.requirements)) {
-        const rType = resType as ResourceType;
-        const cur = getBuf(buffers, 'base', rType);
-        buffers = setBuf(buffers, 'base', rType, cur.sub(amount).max(D(0)));
-      }
-      
-      // Check if player gets speed bonus (completed in less than half the time)
-      const now = Date.now();
-      const earnedSpeedBonus = hasSpeedBonus(contract, now);
-      // Кредиты — с потолком от цены покупки груза, иначе «купил — сдал» печатал бы деньги.
-      const pay = contractCredits(contract, contractMarketOf(state), now);
-      
-      // Add base rewards
-      let nextCurrency = {
-        credits: state.currency.credits.add(pay.reward),
-        researchPoints: state.currency.researchPoints.add(contract.rewards.researchPoints ?? D(0)),
-        influence: state.currency.influence.add(contract.rewards.influence ?? D(0)),
-      };
-      
-      // Add speed bonus if earned
-      if (earnedSpeedBonus && contract.speedBonus) {
-        const bonus = contract.speedBonus;
-        nextCurrency = {
-          credits: nextCurrency.credits.add(pay.bonus),
-          researchPoints: nextCurrency.researchPoints.add(bonus.researchPoints ?? D(0)),
-          influence: nextCurrency.influence.add(bonus.influence ?? D(0)),
-        };
+      told = deliveryText(delivery);
 
-        // `state.eventLog` is not a GameState field — this used to spread `undefined`, which
-        // threw and aborted the whole contract completion after the reward was computed but
-        // before it was committed. The notification system is the real channel for this.
-        const gained = speedBonusText(contract, pay.bonus, now);
-        if (gained) {
-          queuedNotification = { type: 'success' as const, title: 'Бонус за скорость', message: `🚀 ${gained} за досрочную сдачу` };
-        }
-
-        return {
-          resources: syncResourcesFromBase({ ...state.resources }, buffers),
-          grid: { ...state.grid, buffers },
-          currency: nextCurrency,
-          market: { ...state.market, contracts: contracts.filter(c => c.id !== contractId) },
-          stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
-        };
-      }
-      
-      // Remove completed contract
-      const nextContracts = contracts.filter(c => c.id !== contractId);
-      
-      const nextResources = syncResourcesFromBase({ ...state.resources }, buffers);
-      
       return {
-        resources: nextResources,
+        resources: syncResourcesFromBase({ ...state.resources }, buffers),
         grid: { ...state.grid, buffers },
-        currency: nextCurrency,
-        market: { ...state.market, contracts: nextContracts },
-        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
+        currency: {
+          credits: state.currency.credits.add(delivery.credits),
+          researchPoints: state.currency.researchPoints.add(delivery.researchPoints),
+          influence: state.currency.influence.add(delivery.influence),
+        },
+        market: { ...state.market, contracts: contracts.filter((c) => !delivery.done.includes(c)) },
+        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + delivery.done.length }),
       };
     });
 
-    if (queuedNotification) get().addNotification(queuedNotification);
+    if (!told) return null;
+    const { title, message }: ReturnType<typeof deliveryText> = told;
+    // Рядовое: на телефоне итог стоит в самих «Контрактах», плашка закрыла бы следующую карточку.
+    get().addNotification({ type: 'success', title, message, routine: true, link: { to: 'market', tab: 'contracts' } });
+    return `${title}: ${message}.`;
   },
 
   // Place a trading order (buy/sell at target price)
@@ -3909,6 +3862,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Временные бусты вычитаются так же, как усиление гильдии: пойманный «×7» удваивал QP (bigplan 71).
         const boost = guildProductionMult * boosts.production;
         baseValuePerSecond = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost });
+        // То же самое — числу «Выпуск» в шапке: ставки склада для него не годятся, в них вычтены продажи (bigplan 77).
+        noteOutputValue(baseOutputValue, { runKey: state.grid.deposits, net: netOutputTick, dt });
         if (baseValuePerSecond.gt(peak)) {
           nextPrestige = { ...state.prestige, runPeakValuePerSec: baseValuePerSecond };
         }
@@ -3936,10 +3891,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextMarket = state.market;
       let orderCredits = D_ZERO;
       let soldOrderOverflow: SoldOverflow[] = [];
+      let closedOrders: ClosedOrder[] = [];
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
-        const history = recordPrices(state.market.history, prices);
+        const history = recordPrices(state.market.history, prices, event?.multiplier);
         
         // Выдача и протухание контрактов вынесены из обновления рынка в отдельный блок ниже:
         // они живут по своему таймеру, а не по 30-секундному тику цен.
@@ -3958,6 +3914,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           roomOf: (r) => newResources[r].max.sub(getBuf(buffers, baseKey, r)),
         });
         soldOrderOverflow = settled.sold;
+        closedOrders = settled.closed;
         orderCredits = settled.credits;
         for (const [res, amount] of Object.entries(settled.goods) as Array<[TradeResourceType, Decimal]>) {
           buffers = setBuf(buffers, baseKey, res, getBuf(buffers, baseKey, res).add(amount));
@@ -4068,7 +4025,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Сколько принёс Брокер — карточке на «Рынке»: в общем приходе кредитов его выручка не видна (bigplan 73).
-      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy);
+      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy, Boolean(demonsPaid.smart_broker));
 
       // Demons: tick telemetry
       let nextDemons: DemonsState = {
@@ -4780,6 +4737,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Update platforms (autonomous mining and combat)
       const newNotifications: TickNotice[] = [];
       newNotifications.push(...soldOrderOverflow.map((sold) => orderOverflowNotice('истёк', sold)));
+      // Ордер исполнился или истёк: игрок узнавал об этом, только открыв вкладку (bigplan 77).
+      for (const order of closedOrders) {
+        const link = { to: 'market' as const, tab: order.filled ? ('spot' as const) : ('trading' as const), good: order.resource };
+        newNotifications.push({ ...closedOrderNotice(order, resourceLabel(order.resource)), routine: true, link });
+      }
       // Оповещения об атаке на базу собраны выше, в боевом блоке (bigplan 39).
       if (baseWaveNotices.length > 0) newNotifications.push(...baseWaveNotices);
       if (nextCombat.lastWave && nextCombat.lastWave !== state.combat.lastWave) newNotifications.push(waveNotice(nextCombat.lastWave));
@@ -4828,6 +4790,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       /** Ресурсы с убитых у платформ: на склад базы кладутся одним разом после обхода. */
       const platformLoot: Partial<Record<ResourceType, Decimal>> = {};
+      /** Чьи враги пали на этом шаге: трофеи без имени платформы читались как её добыча (bigplan 77). */
+      const looters = new Map<string, { name: string; cleared: boolean }>();
       const updatedPlatforms = state.galaxies.platforms.map(platform => {
         let updatedPlatform = { ...platform };
         const galaxy = GALAXIES[platform.galaxyId];
@@ -4879,7 +4843,10 @@ export const useGameStore = create<GameState>((set, get) => ({
             newNotifications.push({
               type: 'success' as const,
               title: job.kind === 'build' ? 'Здание на платформе построено' : 'Улучшение на платформе завершено',
-              message: buildingsMap.get(job.buildingId)?.name ?? job.buildingId,
+              message: `${platformTitle(platform.name)}: ${buildingsMap.get(job.buildingId)?.name ?? 'здание'}`,
+              platformId: platform.id,
+              link: { to: 'platform', platformId: platform.id },
+              routine: true,
             });
           }
 
@@ -4967,6 +4934,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               ? `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}, у станций нет топлива. ${fuelAdvice(platformTick.status.fuel.filter(isFuelOut))}`
               : `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}. Постройте на платформе электростанцию или снесите лишние заводы.`,
             platformId: platform.id,
+            link: { to: 'platform', platformId: platform.id },
           });
         }
 
@@ -4993,57 +4961,49 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Process combat if there are enemies
         if (updatedPlatform.combat.enemies.length > 0) {
           /*
-           * Огонь обороны: турели платформы (паспортный DPS из каталога, а не бывшая
-           * константа «10 за штуку») плюс приписанные к платформе корабли.
+           * Бой ведут функции platformFight.ts: ими же считает прогноз на карточке, поэтому «Под защитой» и
+           * исход волны не расходятся (bigplan 77).
            */
-          const turretsDps = platformDefenseDps(platformDefense, platformTick.status.energyEfficiency);
-          /*
-           * Резерв вылетает, только если турели не успевают сами: корабли изнашиваются, и гонять их
-           * на каждую волну, которую оборона добьёт без них, — тратить флот впустую (п. 147).
-           */
-          fleet.engage(platform.id, () =>
-            dpsToClear(updatedPlatform.combat.enemies.reduce((sum, e) => sum + e.hp.toNumber(), 0)) - turretsDps.toNumber(),
-          );
-          const guards = fleet.force(platform.id);
-          const totalDefenseDPS = turretsDps.add(fleet.dps(platform.id));
-          const damageDealt = totalDefenseDPS.mul(dt);
+          const force = gatherPlatformForce({
+            id: platform.id,
+            enemies: updatedPlatform.combat.enemies,
+            defense: platformDefense,
+            energyEfficiency: platformTick.status.energyEfficiency,
+            toughness: updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp).toNumber(),
+            fleet,
+          });
 
           // Тревога — только когда оборона не успевает; считает её та же функция, что и плашка платформы (bigplan 73).
           if (arrived && arrived.count > 0) {
-            const shield = updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp);
-            const threat = computePlatformThreat({
-              hp: updatedPlatform.hp,
-              maxHp: updatedPlatform.maxHp,
-              armor: updatedPlatform.armor,
-              shieldHp: updatedPlatform.shieldHp,
-              enemies: updatedPlatform.combat.enemies,
-              defenseDps: totalDefenseDPS,
-              damageTakenMultiplier: platformDefense.damageTakenMultiplier * (1 - fleetFireShare(guards, shield.toNumber())),
-              now,
+            const { threat, fuelOut } = platformBattle(updatedPlatform, {
+              buildingsById: buildingsMap,
+              ships: fleet.ships,
+              policy: { damage: specials.damage, defense: specials.defense * galaxyEffects.platforms },
+              fleetDamage: specials.damage * galaxyEffects.fleet,
+              autoDefend: state.fleet.autoDefend,
+              autoRetreat: state.fleet.autoRetreat !== false,
+              waveInterval: PLATFORM_WAVE_INTERVAL_SECONDS.get() * specials.waveInterval,
+            }, now);
+            const alarm = platformWaveNotice(threat, {
+              name: platform.name,
+              ...arrived,
+              turrets: platformDefense.turretCount,
+              fleetOpen: isSectionUnlocked('fleet', chapterPrestigeOf(state)),
+              fuelOut,
             });
-            const alarm = platformWaveNotice(threat, { name: platform.name, ...arrived, turrets: platformDefense.turretCount });
-            if (alarm) newNotifications.push({ ...alarm, platformId: platform.id });
+            if (alarm) newNotifications.push({ ...alarm, platformId: platform.id, link: { to: 'platform', platformId: platform.id } });
           }
 
-          // Calculate enemy damage to platform
-          let totalEnemyDamage = D(0);
-          const updatedEnemies = updatedPlatform.combat.enemies.map(enemy => {
-            if (enemy.hp.lte(0)) return enemy;
-            
-            const enemyDPS = enemy.dps || D(10);
-            totalEnemyDamage = totalEnemyDamage.add(enemyDPS.mul(dt));
-            
-            // Apply damage to enemy
-            const enemyDamageTaken = damageDealt.div(updatedPlatform.combat.enemies.length); // Distribute damage
-            return {
-              ...enemy,
-              hp: enemy.hp.sub(enemyDamageTaken).max(0),
-            };
+          const step = stepPlatformFight({
+            id: platform.id,
+            hull: { shieldHp: updatedPlatform.shieldHp, armor: updatedPlatform.armor, hp: updatedPlatform.hp },
+            enemies: updatedPlatform.combat.enemies,
+            defense: platformDefense,
+            force,
+            fleet,
+            dt,
           });
-          
-          // Filter out dead enemies and grant loot
-          const deadEnemies = updatedEnemies.filter(e => e.hp.lte(0));
-          const aliveEnemies = updatedEnemies.filter(e => e.hp.gt(0));
+          const { alive: aliveEnemies, dead: deadEnemies } = step;
           // Бой на платформе — такой же бой игрока: квест «уничтожьте врага» не должен
           // требовать, чтобы враг дошёл именно до базы.
           enemyKillsThisTick += deadEnemies.length;
@@ -5055,6 +5015,7 @@ export const useGameStore = create<GameState>((set, get) => ({
            */
           bossKillsThisTick += deadEnemies.filter(e => e.isBoss).length;
 
+          if (deadEnemies.length > 0) looters.set(platform.id, { name: platform.name, cleared: aliveEnemies.length === 0 });
           for (const enemy of deadEnemies) {
             if (!enemy.loot) continue;
             nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(enemy.loot.credits || 0) };
@@ -5065,30 +5026,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           }
 
-          /*
-           * Флот принимает часть огня: по запасу прочности рядом с запасом платформы. Без этого корабли
-           * на посту были бессмертны, а платформа от их присутствия не держалась дольше ни на секунду.
-           */
-          if (guards) {
-            fleet.reward(platform.id, deadEnemies.reduce((sum, e) => sum + e.level, 0));
-            const share = fleetFireShare(
-              guards,
-              updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp).toNumber(),
-            );
-            const incoming = totalEnemyDamage.toNumber();
-            fleet.hit(platform.id, incoming * share, dt > 0 ? incoming / dt / updatedPlatform.combat.enemies.length : 0);
-            totalEnemyDamage = totalEnemyDamage.mul(1 - share);
-          }
-          
-          // Щит → броня → корпус; бронепластины режут урон до щита (core/systems/platformDefense).
-          const damaged = applyPlatformDamage(
-            { shieldHp: updatedPlatform.shieldHp, armor: updatedPlatform.armor, hp: updatedPlatform.hp },
-            totalEnemyDamage,
-            platformDefense.damageTakenMultiplier,
-          );
-          const newShieldHp = damaged.shieldHp;
-          const newArmor = damaged.armor;
-          const newHp = damaged.hp;
+          const { shieldHp: newShieldHp, armor: newArmor, hp: newHp } = step.hull;
           // Последний враг атаки пал, платформа цела — для «Непобедимого» (аудит 12.2026, п. 167).
           if (aliveEnemies.length === 0 && newHp.gt(0)) platformAttacksDefendedThisTick += 1;
           
@@ -5101,7 +5039,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               ...updatedPlatform.combat,
               enemies: aliveEnemies,
               underAttack: aliveEnemies.length > 0,
-              damagePerSecond: totalEnemyDamage.div(dt > 0 ? dt : 1),
+              damagePerSecond: step.damagePerSecond,
               shieldRegenPerSecond: updatedPlatform.combat.shieldRegenPerSecond || D(5),
             },
           };
@@ -5134,8 +5072,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           }
         } else {
           // No enemies, regenerate shields
-          const regenRate = D(updatedPlatform.combat.shieldRegenPerSecond || 5);
-          const newShieldHp = D(updatedPlatform.shieldHp).add(regenRate.mul(dt)).min(D(updatedPlatform.shieldMaxHp));
+          const newShieldHp = restPlatformShield(
+            updatedPlatform.shieldHp,
+            updatedPlatform.combat.shieldRegenPerSecond || D(5),
+            updatedPlatform.shieldMaxHp,
+            dt,
+          );
           
           updatedPlatform = {
             ...updatedPlatform,
@@ -5176,7 +5118,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         const spilled = settled.lines.some((l) => l.overflow.gt(0)) && now - lastLootOverflowAt > 120_000;
         if (spilled) lastLootOverflowAt = now;
         if (spilled || bossKillsThisTick > 0) {
-          newNotifications.push({ type: 'success', title: '🎁 Добыча с платформ', message: describeGrantedReward({}, settled) });
+          newNotifications.push({
+            type: 'success',
+            ...platformTrophyText([...looters.values()], describeGrantedReward({}, settled)),
+            ...(looters.size === 1 && { link: { to: 'platform', platformId: [...looters.keys()][0] } }),
+          });
         }
       }
 
@@ -5199,6 +5145,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         ? stepAutoTransport({
             platforms: survivingPlatforms,
             buildingsById: buildingsMap,
+            bringFuel: state.galaxies.autoFuelEnabled,
             base: (r) => ({ amount: getBuf(buffers, baseKey, r), max: newResources[r]?.max ?? D(0) }),
             fuel: {
               reserve: D(state.galaxies.fuelReserve),
@@ -5230,15 +5177,16 @@ export const useGameStore = create<GameState>((set, get) => ({
          * Привезённое прибавляем, сожжённое вычитаем — по отдельности. Раньше остаток топлива клался
          * поверх склада целиком, и бензин, приехавший тем же рейсом, пропадал.
          */
-        const { delivered, fuelSpent } = autoTransport;
+        const { delivered, taken, fuelSpent } = autoTransport;
         const change = (r: ResourceType, delta: Decimal) => {
           if (!delta.eq(0)) buffers = setBuf(buffers, baseKey, r, getBuf(buffers, baseKey, r).add(delta));
         };
         for (const [r, amount] of Object.entries(delivered)) change(r as ResourceType, amount);
+        for (const [r, amount] of Object.entries(taken)) change(r as ResourceType, amount.neg());
         change('liquid_fuel', fuelSpent.liquidFuel.neg());
         change('gasoline', fuelSpent.gasoline.neg());
         // Зеркало склада пересобираем, только если рейс трогал топливо, — как и раньше.
-        if (fuelSpent.liquidFuel.gt(0) || fuelSpent.gasoline.gt(0)) {
+        if (fuelSpent.liquidFuel.gt(0) || fuelSpent.gasoline.gt(0) || Object.keys(taken).length > 0) {
           newResources = syncResourcesFromBase(newResources, buffers);
         }
       }
@@ -5411,12 +5359,16 @@ export const useGameStore = create<GameState>((set, get) => ({
             type: 'attack',
             title: '🚨 Караван атакован!',
             message: `Караван ${route} попал в засаду. Прочность ${formatNumber(step.caravan.defense)} из ${formatNumber(step.caravan.maxDefense ?? step.caravan.defense)}.`,
+            section: 'logistics',
           });
         } else if (step.event === 'destroyed') {
           newNotifications.push({
             type: 'warning',
             title: '💥 Караван уничтожен!',
-            message: `Караван ${route} не пережил засаду, груз потерян. Поднимите «Защиту» караванов или дайте им охрану из флота.`,
+            message: `Караван ${route} не пережил засаду, груз потерян. Поднимите «Защиту» караванов${
+              isSectionUnlocked('fleet', chapterPrestigeOf(state)) ? ' или дайте им охрану из флота' : ''
+            }.`,
+            section: 'logistics',
           });
           caravansToRemove.push(caravan.id);
         } else if (step.event) {
@@ -5513,7 +5465,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 newNotifications.push({
                   type: 'success',
                   title: '✅ Караван доставлен',
-                  message: `Караван ${route} успешно прибыл в пункт назначения!`,
+                  message: `${route}: ${cargo.map(([res, amount]) => `${resourceLabel(res)} ${formatNumber(amount)}`).join(', ')}.`,
                 });
               }
             }
@@ -5696,7 +5648,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: 'success',
             title: `🎉 Мегаструктура построена!`,
-            message: `${megastructure.name} завершена и активна!`,
+            message: `${megastructure.name}: стройка закончена, работает.`,
+            link: { to: 'megastructures', tab: 'build' },
           });
         }
       });
@@ -6308,6 +6261,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           supportOffGrid: supportWork.offGrid,
           shed: energyBalance.supportShed > 0 ? energyBalance.shedEfficiency : 1,
           outputBoost: energyBalance.outputBoost,
+          cleanShare: energyBalance.cleanShare,
         },
         ...(traceFlows
           ? {
@@ -6339,12 +6293,12 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   // Получить список всех сохранений
-  getSavesList: async () => {
+  getSavesList: async (ofSlot) => {
     try {
       if (!isAuthenticated()) return { ok: false, error: 'NO_USER' };
       
       // Слот — свой: текущий на сервере мог сменить соседняя вкладка, а по этому списку удаляют.
-      const { slotId } = getSaveSession();
+      const slotId = getSaveSession().slotId ?? ofSlot ?? null;
       const response = await fetch(`/api/saves${slotId === null ? '' : `?slotId=${slotId}`}`, {
         headers: getAuthHeaders(),
       });
@@ -6367,7 +6321,7 @@ export const useGameStore = create<GameState>((set, get) => ({
    * Офлайн-добычу открытие копии не начисляет: иначе за одно и то же отсутствие платили бы столько
    * раз, сколько раз открыли сейв. Время в копии по той же причине переставляет сервер.
    */
-  loadGameFromSave: async (saveId, accepted) => {
+  loadGameFromSave: async (saveId, accepted, detail) => {
     if (!isAuthenticated()) return { ok: false, error: 'NO_USER' };
     if (activeLoad) return { ok: false, error: 'LOADING' };
     return runLoad(async () => {
@@ -6390,6 +6344,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         writerId: getWriterId(),
         ...(slotId !== null ? { slotId } : {}),
         ...(accepted ? { accepted } : {}),
+        ...(detail ? { detail } : {}),
       });
       if ('error' in opened) return { ok: false, error: opened.error };
       const { body } = opened;
@@ -6405,7 +6360,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         return { ok: false, error: 'SAVE_BROKEN' };
       }
       const openedSlotId = body.slotId ?? slotId;
-      noteWorkingRow({ slotId: openedSlotId, saveId: body.save.id, revision: body.save.revision, vaultSeq: body.vaultSeq });
+      noteWorkingRow({
+        slotId: openedSlotId, saveId: body.save.id, revision: body.save.revision, vaultSeq: body.vaultSeq, fileRun: body.save.fileRun,
+      });
       patchSaveSession({ baseWrittenAt: Number(body.save.data.writtenAt) || 0 });
       markSaveLoaded();
       // Страховка на случай сбитых часов: по ним снимок прежней партии мог бы показаться новее копии.
@@ -6452,11 +6409,21 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
 
     const before = getSaveSession();
-    const found = await fetchSlotSave({
-      expectSlotId: before.loaded ? before.slotId : null,
-      clientVersion: SAVE_VERSION,
-    });
+    // F5 открывает игру ЭТОЙ вкладки, а не последнюю на аккаунте: рядом могли открыть другую (bigplan 77).
+    const tabSlotId = before.loaded ? null : recallTabSlot();
+    let found = await fetchSlotSave({ expectSlotId: before.loaded ? before.slotId : tabSlotId, clientVersion: SAVE_VERSION });
+    let tabGameGone = false;
+    if (tabSlotId !== null && found.kind === 'failed' && found.error === 'SLOT_NOT_FOUND') {
+      forgetTabSlot();
+      found = await fetchSlotSave({ expectSlotId: null, clientVersion: SAVE_VERSION });
+      tabGameGone = true;
+    }
     if (found.kind === 'failed') return { ok: false, error: found.error };
+    /** Партию подменили не молча: иначе она выглядит потерянной. */
+    const tellIfGone = () => {
+      if (!tabGameGone) return;
+      get().addNotification({ type: 'warning', title: 'Открыта другая ваша игра', message: 'Ту, что шла в этой вкладке, удалили.' });
+    };
 
     if (found.kind === 'empty') {
       // Быстрая загрузка (F9) в партии, которую ещё не записали: раньше она начинала игру заново.
@@ -6466,6 +6433,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       get().resetGame();
       noteWorkingRow({ slotId: found.slotId, saveId: null, revision: null, vaultSeq: found.vaultSeq });
       markSaveLoaded();
+      tellIfGone();
       return { ok: true };
     }
 
@@ -6509,6 +6477,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       patchSaveSession({ baseWrittenAt: Number(save.writtenAt ?? save.savedAt) || 0 });
       markSaveLoaded();
       if (found.vaultOp) workingSave.resumeOp(found.vaultOp);
+      tellIfGone();
       try {
         // Нынешний список гильдии мог ещё не прийти, а ставки посчитаны с тем, что действовал при записи.
         get().creditOfflineMining(savedAt, readSavedGuildBoosts(save?.guildBoosts));
@@ -6678,10 +6647,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           ) as Record<ResourceType, ResourceState>,
           0,
         ),
-        maxHp: D(1000),
-        hp: D(1000),
-        armor: D(200),
-        maxArmor: D(200),
+        maxHp: D(NEW_PLATFORM_HULL.hp),
+        hp: D(NEW_PLATFORM_HULL.hp),
+        armor: D(NEW_PLATFORM_HULL.armor),
+        maxArmor: D(NEW_PLATFORM_HULL.armor),
         shieldMaxHp: platformShieldMax(0),
         shieldHp: platformShieldMax(0),
         shieldRegenRate: D(5),
@@ -6838,6 +6807,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         autoTransportEnabled: !state.galaxies.autoTransportEnabled,
       },
     }));
+  },
+
+  toggleAutoFuel: () => {
+    set((state) => ({ galaxies: { ...state.galaxies, autoFuelEnabled: !state.galaxies.autoFuelEnabled } }));
   },
 
   buyFuel: (amount: number) => {
@@ -7425,7 +7398,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         const text = selection.line.dynamicText?.(s, fresh) ?? selection.line.text;
         for (const key of saidKeys(selection.line, fresh)) said[key] = nowMs;
         // Лог обрезается: сейв слота и так пишется целиком при каждом автосохранении.
-        log = [...s.icarus.log, { id: selection.line.id, text, at: nowMs }].slice(-ICARUS_LOG_LIMIT);
+        const tile = selection.line.subjectsAreTiles ? fresh[0] : undefined;
+        log = [...s.icarus.log, { id: selection.line.id, text, at: nowMs, ...(tile ? { tile } : {}) }].slice(-ICARUS_LOG_LIMIT);
         lastSpokeAt = nowMs;
       }
 
@@ -7680,6 +7654,19 @@ export const useGameStore = create<GameState>((set, get) => ({
     }));
     // Календарь входа resetGame обнулил вместе с остальным, а заводит его только загрузка
     // страницы (App.tsx): без этого во второй попытке панель наград была бы пустой.
+    get().checkAndUpdateDailyLogin();
+  },
+
+  startSandboxRun: () => {
+    // Песочница отдельной игрой (bigplan 77): раньше попробовать её стоило забега. Разделы открыты сразу — шагов главы,
+    // которые их открывают, песочница не засчитывает.
+    const mapDef = getMapDefinition(SANDBOX_MAP_ID);
+    if (!mapDef) return;
+    get().resetGame();
+    set((state) => ({
+      ...mapRunPatch(state, SANDBOX_MAP_ID, mapDef, { keepEconomy: false }),
+      scenario: { ...state.scenario, unlockedAll: true },
+    }));
     get().checkAndUpdateDailyLogin();
   },
 
@@ -7979,7 +7966,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         intergalacticLogistics: {
           ...intergalacticLogistics,
           caravans: [...intergalacticLogistics.caravans, newCaravan],
-          lastTrip: { fromId, toId, cargo: resources },
+          ...rememberTrip(intergalacticLogistics, { fromId, toId, cargo: resources }),
         },
       };
     });
@@ -8549,7 +8536,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           id: `ending_achieved_${endingId}_${now}`,
           type: 'success' as const,
           title: `🎉 КОНЦОВКА ДОСТИГНУТА!`,
-          message: `${endingData.name} - Вы достигли концовки игры!`,
+          message: `«${endingData.name}». Игра продолжается, а награда — на вкладке «Концовки».`,
+          link: { to: 'megastructures' as const, tab: 'endings' as const },
           timestamp: now,
           read: false,
         },
@@ -8694,8 +8682,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       const startBuffers = startingBaseBuffers();
       const freshBase = { ...startBuffers.base };
       const freshResources = { ...INITIAL_RESOURCES };
-      // Из песочницы склад не уносят: добытое при ×10 ушло бы в обычный забег, а оттуда — на биржу.
-      if (bonuses.resourceRetention > 0 && !leavingSandbox) {
+      // Из песочницы склад не уносят: добытое при ×10 ушло бы в обычный забег, а оттуда — на биржу. Из партии чужого файла
+      // тоже: престиж снимает с неё замок сейфа, и вместе с замком ушла бы половина задвоенного склада (bigplan 77).
+      if (bonuses.resourceRetention > 0 && !leavingSandbox && !getSaveSession().fileRun) {
         const retentionRate = bonuses.resourceRetention / 100;
         for (const res of Object.keys(freshResources) as ResourceType[]) {
           const kept = state.resources[res].amount.mul(retentionRate);
@@ -8709,7 +8698,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Применяем стартовые бонусы (prestige + ascension). Те же значения вычитает
       // calculatePrestigeGain, считая прогресс забега, — расчёт обязан быть один.
-      const runStart = getRunStartCurrency(newPrestige, state.ascension);
+      const runStart = runStartOf(newPrestige, state.ascension);
+      newPrestige.runStart = runStart;
       const startingCredits = runStart.credits;
       const startingInfluence = runStart.influence;
       const startingResearchPoints = runStart.researchPoints;
@@ -8867,7 +8857,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   // Купить улучшение престижа
-  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId) => {
+  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId, want = 1) => {
     set((state) => {
       /*
        * Проверка — та же, что у кнопки панели, включая награды за концовки: каждая открывается
@@ -8879,20 +8869,22 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!check.canBuy) return state;
 
       const currentLevel = state.prestige.upgrades[upgradeId] || 0;
-      const cost = prestigeUpgradeCost(upgradeId, currentLevel);
+      const { levels, cost } = prestigeLevelsFor(upgradeId, state.prestige, want);
+      if (levels === 0) return state;
 
       const newUpgrades = {
         ...state.prestige.upgrades,
-        [upgradeId]: currentLevel + 1,
+        [upgradeId]: currentLevel + levels,
       };
 
       const prestige = {
         ...state.prestige,
         availableQuantumPoints: state.prestige.availableQuantumPoints - cost,
         upgrades: newUpgrades,
+        // ×2 — сразу: минусов у режима нет, а купленное за 20 QP стояло выключенным (bigplan 77).
+        fastModeEnabled: state.prestige.fastModeEnabled || upgradeId === 'quantum_fast_mode',
       };
-      // Стартовый бонус на ещё пустом забеге приходит сразу, а не со следующего (bigplan 71).
-      return { prestige, ...startBonusNow(state, prestige) };
+      return boughtUpgrades(state, prestige);
     });
   },
 
@@ -8950,14 +8942,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       state.artifacts.discovered,
       state.artifacts.equipped
     );
-    
-    // AP = floor(log10(totalQP)) × ascensionCount
-    // Минимум 1 AP за первое вознесение
-    const baseAP = Math.max(1, Math.floor(Math.log10(totalQP)));
-    const multiplier = state.ascension.ascensionCount + 1;
-    
-    // Apply artifact ascension points bonus
-    return Math.floor(baseAP * multiplier * artifactBonuses.ascensionPoints);
+
+    return ascensionGain(totalQP, state.ascension.ascensionCount, artifactBonuses.ascensionPoints);
   },
 
   // Выполнить Ascension
@@ -9075,7 +9061,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         // Сбрасываем престиж (но не Ascension!). Вместе с ним — и список оплаченных глав:
         // новый цикл платит за них снова (аудит 12.2026, п. 45).
-        prestige: INITIAL_PRESTIGE,
+        prestige: { ...INITIAL_PRESTIGE, runStart: runStartOf(INITIAL_PRESTIGE, newAscension) },
         
         // Сохраняем Ascension
         ascension: newAscension,
@@ -9166,6 +9152,35 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
 
     // Уведомление — после set(), а не внутри него.
+    if (raisedTo !== null) {
+      get().addNotification({
+        type: 'success',
+        title: '🔬 Исследование завершено',
+        message: `«${REPEATABLE_RESEARCHES[researchId].name}»: уровень ${raisedTo}.`,
+      });
+    }
+  },
+
+  // Несколько уровней одним нажатием (bigplan 77): сколько выйдет и во что обойдётся, решает repeatableBulk.
+  raiseRepeatableResearch: (researchId, want) => {
+    let raisedTo: number | null = null;
+    set((state) => {
+      raisedTo = null;
+      if (!canFundRepeatable(researchId, state).ok) return state;
+      const { levels, cost, next } = repeatableBulk(state, researchId, (key) => repeatableStock(state, key), want);
+      const { quantumPoints = D(0), ...price } = cost;
+      const paid = levels > 0 ? payFromBase(purseOf(state), price) : null;
+      if (!paid) return state;
+      raisedTo = next.researches[researchId] ?? null;
+      return {
+        ...pursePatch(state, paid),
+        prestige: {
+          ...state.prestige,
+          availableQuantumPoints: state.prestige.availableQuantumPoints - quantumPoints.toNumber(),
+        },
+        repeatableResearch: next,
+      };
+    });
     if (raisedTo !== null) {
       get().addNotification({
         type: 'success',
@@ -10224,6 +10239,23 @@ export const useGameStore = create<GameState>((set, get) => ({
     updateTileSettings(tileKey, { mode });
   },
 
+  // Режим и настройки сразу многим зданиям (bigplan 77): какие клетки меняются, решает bulkSettings.ts.
+  setBuildingsMode: (tileKeys, mode) => {
+    const { settings, changed } = spreadMode(get().grid, tileKeys, mode);
+    if (changed === 0) return;
+    set((state) => ({ grid: { ...state.grid, tileSettings: settings } }));
+    get().addNotification(bulkSettingsNotice('mode', tileKeys.filter((key) => hasWorkMode(get().grid.tiles[key])).length, mode));
+  },
+
+  copyTileSettings: (tileKey, part) => {
+    const { grid } = get();
+    const { settings, changed } = copySettings(grid, tileKey, part);
+    if (changed === 0) return;
+    set((state) => ({ grid: { ...state.grid, tileSettings: settings } }));
+    // Считаем и само здание: «Режим «Экономия»: 15 зданий» — столько же, сколько на кнопке.
+    get().addNotification(bulkSettingsNotice(part, siblingsOf(grid.tiles, tileKey).length + 1, modeOf(settings, tileKey)));
+  },
+
   /**
    * Добавить/обновить конфигурацию авто-продажи
    */
@@ -10461,6 +10493,7 @@ registerGameCreditsAdapter({
     });
     return ok;
   },
+  notice: (notice) => useGameStore.getState().addNotification(notice),
 });
 
 // Множитель и формула цены — в ядре: ими же ИКАР решает, влезет ли турель в накопитель (bigplan 71).
@@ -10621,7 +10654,7 @@ function prepareLoadedSave(rawSave: unknown): () => void {
   const migrated = migrateSave(rawSave);
   // Пустой ответ, строка, чужой JSON: deserializeGame честно сделал бы из них новую партию,
   // и автосейв записал бы её поверх настоящей.
-  if (!migrated.grid && !migrated.resources && !migrated.buildings) throw new Error('SAVE_UNREADABLE');
+  if (!isReadableSave(migrated)) throw new Error('SAVE_UNREADABLE');
 
   const restored = deserializeGame(migrated);
   const now = Date.now();

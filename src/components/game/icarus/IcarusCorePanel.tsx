@@ -40,6 +40,7 @@ export function IcarusCorePanel() {
     <div>
       <div className="px-3 pt-3">
         <Tabs items={TABS} value={tab} onChange={setTab} size="sm" />
+        {tab !== 'automation' && <p className="mt-2 text-[12px] text-content-muted">Улучшения действуют до перезапуска.</p>}
       </div>
       {tab === 'automation' && <DemonsPanel />}
       {tab === 'defense' && (

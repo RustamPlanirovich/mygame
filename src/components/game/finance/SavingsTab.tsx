@@ -6,9 +6,10 @@
  */
 import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
-import { bankMoneyFacts, extraIncomePerHour, incomeSummary, useFinanceStore } from '../../../features/financeStore';
+import { bankMoneyFacts, extraIncomePerHour, incomeRoom, incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { FINANCE_CONFIG } from '../../../core/gameTypes.finance';
 import { D, formatNumber } from '../../../core/math/format';
+import { idleMoneyText, upToCap, usedText } from '../../../core/systems/incomeCap';
 import { transferLimit, transferRefusal } from '../../../core/systems/moneyTransfer';
 import { OFFLINE_MAX_SECONDS } from '../../../core/systems/offlineProgress';
 import { notify } from '../../../utils/notifications';
@@ -35,6 +36,9 @@ function SavingsTabImpl({ cash }: { cash: Decimal }) {
 
   const facts = { ...bankMoneyFacts({ bank, loans }), cash };
   const { vaultPerHour, debtCostPerHour } = incomeSummary();
+  const room = incomeRoom('vault');
+  const extra = (amount: Decimal) => extraIncomePerHour({ kind: 'vault' }, amount);
+  const cashMax = transferLimit('cash', 'savings', facts).max;
   const cap = D(FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP);
   const overCap = facts.savings.gt(cap);
 
@@ -51,7 +55,7 @@ function SavingsTabImpl({ cash }: { cash: Decimal }) {
         <span className="font-mono font-semibold tabular-nums text-accent">
           {trimZeros(bank.interestRate * PERIODS_PER_HOUR * 100, 2)} % в час
         </span>
-        , проценты каждые {PERIOD_MINUTES} мин
+{' '}с первых {formatNumber(cap)} ₡ · {usedText(room)}
         {vaultPerHour.gt(0) && (
           <>
             {' '}— сейчас <span className="font-mono tabular-nums">+{formatNumber(vaultPerHour)}</span> ₡/ч
@@ -63,12 +67,19 @@ function SavingsTabImpl({ cash }: { cash: Decimal }) {
         <MoneyForm
           title="Внести"
           have={<>в кассе <span className="font-mono tabular-nums">{formatNumber(cash)}</span> ₡</>}
-          max={transferLimit('cash', 'savings', facts).max}
+          max={cashMax}
+          upTo={upToCap(room, cashMax)}
           action="Внести"
           refusal={(amount) => transferRefusal('cash', 'savings', amount, facts)}
+          idle={(amount) => extra(amount).lte(0)}
           note={(amount) => {
-            const extra = extraIncomePerHour({ kind: 'vault' }, amount);
-            return extra.gt(0) ? `принесёт ещё +${formatNumber(extra)} ₡/ч` : 'дохода не прибавит: вклад у потолка или занят долгом';
+            const perHour = extra(amount);
+            return (
+              <>
+                {perHour.gt(0) && `Принесёт ещё +${formatNumber(perHour)} ₡/ч. `}
+                {idleMoneyText(amount, perHour, room)}
+              </>
+            );
           }}
           onSubmit={move('cash', 'savings')}
         />
@@ -104,7 +115,7 @@ function SavingsTabImpl({ cash }: { cash: Decimal }) {
 
       <Fold title="Как считаются проценты">
         <ul className="list-inside list-disc space-y-1 text-xs text-content-muted">
-          <li>Новый взнос приносит доход со следующего начисления.</li>
+          <li>Начисляются каждые {PERIOD_MINUTES} мин, новый взнос — со следующего начисления.</li>
           <li>
             Проценты идут с первых {formatNumber(cap)} ₡ вклада
             {overCap ? ': ваш уже выше, излишек просто хранится.' : ', сверх этого деньги просто хранятся.'}

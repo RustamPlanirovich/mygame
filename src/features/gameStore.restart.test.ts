@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
 import { resetRunFinance } from './financeStore';
+import { patchSaveSession } from './saveRevision';
 import { ascensionSummaryNow, prestigeSummaryNow, sandboxExitSummaryNow } from './restartFacts';
 import { D } from '../core/math/format';
 import { SCENARIO_IDS } from '../core/constants/scenario';
@@ -95,7 +96,7 @@ describe('вопрос «Начать новый забег?»', () => {
     const expected = S().calculatePrestigeGain();
     expect(rows.at(-1)!.label).toBe('Итого');
     expect(rows.at(-1)!.value.replace(/\s/g, '')).toBe(`${expected}QP`);
-    expect(prestigeSummaryNow(undefined).prize[0].replace(/\s/g, '')).toBe(`${expected}QuantumPoints`);
+    expect(prestigeSummaryNow(undefined).prize[0].replace(/\s/g, '')).toContain(`${expected}QP`);
     expect(keep).toContain('квантовые чертежи: 2');
     expect(keep.join()).toContain('концовки: 1');
     S().performPrestige();
@@ -103,6 +104,27 @@ describe('вопрос «Начать новый забег?»', () => {
     expect(S().prestige.blueprints).toHaveLength(2);
     expect(S().prestige.stats.endingsAchieved).toEqual(['digital_god']);
   });
+});
+
+describe('песочница отдельной игрой (bigplan 77)', () => {
+  it('начинается на «Творческом режиме» с открытыми разделами и с чистого листа', () => {
+    veteran([]);
+    S().startSandboxRun();
+    expect(S().maps.currentMapId).toBe(SANDBOX_MAP_ID);
+    expect(S().scenario.unlockedAll).toBe(true);
+    // Не продолжение прежней партии: ни её престижей, ни очков.
+    expect([S().prestige.prestigeCount, S().prestige.availableQuantumPoints]).toEqual([0, 0]);
+  });
+});
+
+it('склад партии из чужого файла престиж не переносит — и список «уйдёт» говорит об этом (bigplan 77)', () => {
+  veteran([]);
+  useGameStore.setState((s) => ({ prestige: { ...s.prestige, upgrades: { quantum_production: 1, quantum_resource_retention: 5 } } }));
+  const stock = () => prestigeSummaryNow(undefined).lose.find((line) => line.startsWith('склад'));
+  expect(stock()).toContain('останется 50 %');
+  patchSaveSession({ fileRun: { prestiges: 6, ascensions: 0 } });
+  expect(stock()).toMatch(/весь запас.*чужого файла/);
+  patchSaveSession({ fileRun: null });
 });
 
 describe('«Получите» и окно вопроса (bigplan 73)', () => {
@@ -117,7 +139,34 @@ describe('«Получите» и окно вопроса (bigplan 73)', () => {
       'Итого',
     ]);
     expect(rows.slice(0, 5).every((row) => row.idle && row.value === '0' && row.note !== '')).toBe(true);
-    expect(rows[2].note).toBe('1 QP за 500K ₡');
+    expect(rows[2].note).toBe('1 QP за 500K ₡ · до +1 — ещё 500K ₡');
+  });
+
+  it('говорит, ради чего перезапуск: глава, её награда — пока не выплачена, — и на что хватит очков (bigplan 77)', () => {
+    const { chapter, prize } = prestigeSummaryNow(undefined);
+    expect(chapter[0]).toContain('глава 2');
+    expect(chapter[1]).toMatch(/^за пройденную главу: .*50/);
+    expect(prize.slice(1)).toEqual(chapter);
+    useGameStore.setState((s) => ({
+      scenario: { ...s.scenario, completedIds: [...SCENARIO_IDS] },
+      prestige: { ...s.prestige, availableQuantumPoints: 11 },
+    }));
+    const paid = prestigeSummaryNow(undefined);
+    expect(paid.chapter.join()).not.toContain('за пройденную');
+    expect(paid.chapter).toHaveLength(1);
+    expect(paid.prize[0]).toContain('хватит на «');
+  });
+
+  it('стартовый подарок назван, когда он заметен рядом со своим', () => {
+    const start = { credits: D(1_000), researchPoints: D(0), influence: D(500), technologies: false };
+    useGameStore.setState((s) => ({
+      prestige: { ...s.prestige, runStart: start },
+      currency: { credits: D(5e6), researchPoints: D(0), influence: D(1_670) },
+    }));
+    const { rows } = prestigeSummaryNow(undefined);
+    expect(rows[4]).toMatchObject({ label: 'Влияние 1.17K', value: '+1' });
+    expect(rows[4].note).toBe('без стартовых 500 · 1 QP за 1K · до +2 — ещё 830');
+    expect(rows[2].note).not.toContain('без стартовых');
   });
 
   it('слагаемые таблицы складываются в то, что платит кнопка', () => {
@@ -141,7 +190,7 @@ describe('«Получите» и окно вопроса (bigplan 73)', () => {
     expect(blocks.map((b) => b.tone)).toEqual(['gain', 'lose', 'keep']);
     expect(blocks[1].items).toEqual(summary.lose);
     expect(blocks[2].items).toEqual(summary.keep);
-    expect(note).toContain('Отменить нельзя');
+    expect(note).toContain('Вернуться назад');
   });
 });
 
@@ -153,7 +202,9 @@ describe('вопрос «Вознестись?»', () => {
     expect(text).toContain('квантовые чертежи: 2');
     expect(text).toContain('концовки: «Цифровой Бог»');
     expect(text).toContain('улучшения престижа: 1 купленное');
-    expect(text.replace(/\s/g, '')).toContain('QuantumPoints:1234');
+    expect(text.replace(/\s/g, '')).toContain('1234QPсосчёта');
+    // «1 купленное» не говорило, что именно сгорит.
+    expect(text).toMatch(/1 купленное \(.*\d.*\)/);
     expect(text).toContain('Сфера Дайсона');
     expect(text).toContain('разделы закроются до своих глав');
 
@@ -188,7 +239,7 @@ describe('вопрос «Вознестись?»', () => {
       S().performAscension();
       const { ascension } = S();
       expect(ascension.ascensionCount).toBe(before + 1);
-      expect(promised[0]).toContain(`Ascension Points: ${points}`);
+      expect(promised[0]).toContain(`+${points} AP (Ascension Points)`);
       const m = ascension.multipliers;
       const text = promised.join('\n');
       expect(text).toContain(`производство: x${(1 + before * 0.1).toFixed(2)} → x${m.globalProduction.toFixed(2)}`);
@@ -228,7 +279,7 @@ describe('выход из песочницы', () => {
     expect(gain).toContain('не начисляются');
     expect(message).toContain('планета «');
     expect(keep.replace(/\s/g, '')).toContain('1234QP');
-    expect(note).toContain('Отменить нельзя');
+    expect(note).toContain('Вернуться назад');
   });
 });
 

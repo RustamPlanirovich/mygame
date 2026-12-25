@@ -69,7 +69,7 @@ function forecastNow() {
 function platformsNow() {
   const { galaxies, buildings, fleet, politics, proceduralGalaxies } = useGameStore.getState();
   if (galaxies.platforms.length === 0) return [];
-  const ctx = platformBattleContext(buildings, fleet.ships, politics.activePolicies, proceduralGalaxies.galaxies);
+  const ctx = platformBattleContext(buildings, fleet, politics.activePolicies, proceduralGalaxies.galaxies);
   return platformViews(galaxies.platforms, ctx, Date.now()).map(({ platform, battle, verdict }) => ({
     id: platform.id,
     name: platform.name,

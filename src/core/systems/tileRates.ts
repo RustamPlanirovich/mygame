@@ -22,7 +22,8 @@ export interface TileRates {
   input: TileRate[];
 }
 
-type RateGrid = Pick<GridState, 'tileLevels' | 'tileEvolutionLevels' | 'tileSettings' | 'deposits'>;
+/** `tileSettings` обязательно: инспектор передавал сетку без режимов, и «Форсаж» в карточке ничего не менял (bigplan 77). */
+type RateGrid = Pick<GridState, 'tileLevels' | 'tileEvolutionLevels' | 'deposits'> & { tileSettings: GridState['tileSettings'] };
 
 /**
  * Ставки клетки на уровне `level`, если её ничего не держит: ни нехватка сырья, ни полный склад, ни выключатель.

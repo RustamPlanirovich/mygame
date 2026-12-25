@@ -21,11 +21,16 @@ const REQUIRED: Record<GoalTarget['to'], readonly string[]> = {
   finance: ['tab'],
   guild: ['tab'],
   journal: ['tab'],
+  analytics: ['tab'],
   window: ['window'],
   tile: ['key'],
   prestige: ['tab'],
   research: ['tab'],
   megastructures: ['tab'],
+  caravan: ['platformId', 'cargo'],
+  platform: ['platformId'],
+  buildings: ['filter'],
+  ecology: [],
   section: ['section'],
 };
 

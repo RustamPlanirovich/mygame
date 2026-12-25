@@ -88,7 +88,7 @@ function FinancePanelImpl({ creditsBalance }: FinancePanelProps) {
             одна вкладка, а не вся игра (аудит 12.2026, п. 113). */}
         {tab === 'advisor' && (
           <PanelBoundary label="Советник">
-            <AIAdvisor />
+            <AIAdvisor onTransfer={openTransfer} />
           </PanelBoundary>
         )}
       </div>

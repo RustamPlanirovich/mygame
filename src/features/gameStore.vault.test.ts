@@ -7,7 +7,8 @@
  *
  * Правило, которое проверяет каждый сценарий: сумма «в сохранённой партии + в сейфе» не меняется.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SCENARIO_IDS } from '../core/constants/scenario';
 import { D } from '../core/math/format';
 import { createFakeSaveServer, createFakeStorage } from './testing/fakeSaveServer';
 import { openTab, setVisibility, settle } from './testing/gameTab';
@@ -16,6 +17,9 @@ const CREDITS = '__credits__';
 const PUT = 'PUT /api/saves';
 
 let server: ReturnType<typeof createFakeSaveServer>;
+
+// Первая сборка стора на занятой машине дольше пяти секунд, и первый сценарий падал бы по времени.
+beforeAll(async () => void (await import('./marketStore')), 60_000);
 
 beforeEach(() => {
   for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {});
@@ -527,6 +531,102 @@ describe('старая копия возвращает и сейф (п. 205)', (
     // В файле 800 кредитов, а из сейфа ушло всё, что внесла эта игра: ни одной лишней единицы.
     expect(tab.credits() + vault()).toBeLessThanOrEqual(1000);
     expect(vault()).toBe(0);
+  });
+});
+
+/*
+ * Партия из файла другой игры (bigplan 77): её склад и касса уже есть в той игре, и каждый взнос в общий сейф удваивал бы
+ * их. Играть можно, вносить — после первого престижа. Свой файл той же игры замка не получает.
+ */
+describe('партия из файла другой игры', () => {
+  /** Файл сделан в первой игре, открыт во второй. */
+  const opened = async () => {
+    server = createFakeSaveServer({ slots: [1, 2] });
+    vi.stubGlobal('fetch', server.fetch);
+    const donor = await start(1000);
+    const file = donor.actions.exportSaveText()!;
+    server.state.currentSlotId = 2;
+    const tab = await start(10);
+    expect(tab.session().slotId).toBe(2);
+    const imported = await tab.actions.importSaveText(file);
+    expect(imported).toMatchObject({ ok: true, fromOther: true });
+    expect(await tab.actions.openSaveCopy((imported as { saveId: number }).saveId, yes)).toEqual({ ok: true });
+    expect([tab.credits(), tab.session().fileRun]).toEqual([1000, { prestiges: 0, ascensions: 0 }]);
+    return tab;
+  };
+  const refusedByServer = (tab: Awaited<ReturnType<typeof start>>) => {
+    // Вкладка, которая про замок «забыла»: последнее слово за сервером.
+    tab.setCredits(1000);
+    return tab.actions && import('./saveRevision').then((m) => m.patchSaveSession({ fileRun: null }));
+  };
+
+  it('взнос закрыт и до запроса, и на сервере; вывод своего открыт', async () => {
+    const tab = await opened();
+    const puts = server.state.puts.length;
+    const refused = await tab.market().depositToVault(CREDITS, '400');
+    expect(refused).toMatchObject({ ok: false, message: expect.stringContaining('из файла другой игры') });
+    expect(server.state.puts).toHaveLength(puts);
+    server.state.vault[CREDITS] = 50;
+    expect(await tab.market().withdrawFromVault(CREDITS, '50')).toEqual({ ok: true });
+    expect([tab.credits(), vault()]).toEqual([1050, 0]);
+
+    await refusedByServer(tab);
+    const late = await tab.market().depositToVault(CREDITS, '400');
+    expect(late).toMatchObject({ ok: false });
+    expect(late.message).not.toMatch(/[A-Z_]{4,}/);
+    expect([tab.credits(), vault()]).toEqual([1000, 0]);
+  });
+
+  it('отметка переживает F5, копию и новый файл из этой партии', async () => {
+    const tab = await opened();
+    await tab.save();
+    const again = await openMarketTab();
+    expect(again.session().fileRun).toEqual({ prestiges: 0, ascensions: 0 });
+    const copy = await again.game().saveGameManual('рядом');
+    expect(await again.actions.openSaveCopy(copy.save.id, yes)).toEqual({ ok: true });
+    expect(again.session().fileRun).not.toBeNull();
+    // Файл, сделанный здесь и открытый здесь же, — «свой», но партия в нём та же чужая.
+    const round = await again.actions.importSaveText(again.actions.exportSaveText()!);
+    expect(await again.actions.openSaveCopy((round as { saveId: number }).saveId, yes)).toEqual({ ok: true });
+    expect(await again.market().depositToVault(CREDITS, '1')).toMatchObject({ ok: false });
+  });
+
+  /** Глава пройдена, склад полон, «Квантовая Память» куплена целиком. */
+  const readyToPrestige = (tab: Awaited<ReturnType<typeof start>>) => {
+    setIron(tab, 1000);
+    tab.store.setState((s) => ({
+      scenario: { ...s.scenario, completedIds: [...SCENARIO_IDS] },
+      prestige: { ...s.prestige, upgrades: { quantum_production: 1, quantum_resource_retention: 5 } },
+    }));
+  };
+
+  it('престиж снимает замок, но склад через «Квантовую Память» не проносит', async () => {
+    const tab = await opened();
+    readyToPrestige(tab);
+    await tab.actions.restartRun(() => tab.game().performPrestige());
+    await tab.save();
+    expect(tab.game().prestige.prestigeCount).toBe(1);
+    expect(tab.session().fileRun).toBeNull();
+    expect(steel(tab)).toBeLessThan(500);
+    tab.setCredits(300);
+    expect(await tab.market().depositToVault(CREDITS, '100')).toEqual({ ok: true });
+  });
+
+  it('в своей партии «Квантовая Память» склад переносит как раньше', async () => {
+    const tab = await start(1000);
+    readyToPrestige(tab);
+    tab.game().performPrestige();
+    expect(tab.game().prestige.prestigeCount).toBe(1);
+    expect(steel(tab)).toBeGreaterThanOrEqual(500);
+  });
+
+  it('файл своей же игры замка не получает — вносить можно', async () => {
+    const tab = await start(1000);
+    const imported = await tab.actions.importSaveText(tab.actions.exportSaveText()!);
+    expect(imported).toMatchObject({ ok: true, fromOther: false });
+    expect(await tab.actions.openSaveCopy((imported as { saveId: number }).saveId, yes)).toEqual({ ok: true });
+    expect(await tab.market().depositToVault(CREDITS, '400')).toEqual({ ok: true });
+    expect([tab.credits(), vault()]).toEqual([600, 400]);
   });
 });
 

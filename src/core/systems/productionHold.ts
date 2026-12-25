@@ -16,15 +16,17 @@ import { resourceLabel } from '../i18n/label';
 import { D, formatPercent, formatRate } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT } from './deposits';
 import { ecologyAdvice, type EcologyState } from './ecologyAdvice';
-import { fieldPower, fieldProduction, type LiveProductionState } from './liveProduction';
+import { plural } from '../i18n/plural';
+import { fieldPower, fieldProduction, idleField, type IdleField, type IdleReason, type LiveProductionState } from './liveProduction';
 import { freeDepositTypes } from './oracleAdvice';
-import { activityPlan, solveActivity, stockLimits, type Activity } from './productionActivity';
+import { activityPlan, solveActivity, stockLimits, type Activity, type ActivityPlan } from './productionActivity';
 import type { ProductionGraph } from './productionGraph';
 import { supplyHint } from './supplyAdvice';
 
 export type HoldState = LiveProductionState & EcologyState & Pick<GameState, 'pollution'>;
 
-export type HoldKind = 'storage' | 'resource' | 'energy' | 'ecology';
+/** `offgrid` — здания вне энергосети, `ruined` — добытчики на выработанной жиле. */
+export type HoldKind = 'storage' | 'resource' | 'energy' | 'ecology' | IdleReason;
 
 export interface ProductionHold {
   kind: HoldKind;
@@ -49,6 +51,35 @@ const names = (resources: readonly ResourceType[]): string => {
   const list = resources.slice(0, NAMED).map(resourceLabel).join(', ');
   return resources.length > NAMED ? `${list} и ещё ${resources.length - NAMED}` : list;
 };
+
+const IDLE: readonly IdleReason[] = ['offgrid', 'ruined'];
+
+/** «Авто-Майнер v1 ×8, Газовая Скважина v1 ×1 и ещё 2». */
+const idleNames = ({ rows }: IdleField): string => {
+  const list = rows.slice(0, NAMED).map((row) => `${row.label} ×${row.tiles}`).join(', ');
+  return rows.length > NAMED ? `${list} и ещё ${rows.length - NAMED}` : list;
+};
+
+function idleHold(reason: IdleReason, idle: IdleField, lossPerSec: number, state: HoldState): ProductionHold {
+  const { tiles } = idle;
+  if (reason === 'offgrid') {
+    return {
+      kind: reason, lossPerSec,
+      label: `${tiles} ${plural(tiles, 'здание', 'здания', 'зданий')} вне энергосети`,
+      advice: `Поставьте рядом с ними генератор или подстанцию: ${idleNames(idle)}.`,
+    };
+  }
+  const veins = freeDepositTypes(state.grid);
+  // Свободной жилы нет — «поставьте на новую» было бы советом в никуда.
+  const canMove = idle.rows.some((row) => veins.has(BUILDING_DEPOSIT_REQUIREMENT[row.key]!));
+  return {
+    kind: reason, lossPerSec,
+    label: tiles === 1 ? 'выработанная жила' : `${tiles} ${plural(tiles, 'выработанная жила', 'выработанные жилы', 'выработанных жил')}`,
+    advice: canMove
+      ? `Разберите ${tiles === 1 ? 'добытчик' : 'добытчики'} и поставьте на новую жилу: ${idleNames(idle)}.`
+      : `Разберите ${tiles === 1 ? 'добытчик' : 'добытчики'}, часть вложенного вернётся: ${idleNames(idle)}. Свободных жил этого вида не осталось.`,
+  };
+}
 
 /** Что в расчёте заменить против настоящего: склады, доля энергии, поправка выпуска. */
 interface Change {
@@ -79,14 +110,23 @@ function resourceAdvice(resource: ResourceType, lacking: number, field: Producti
 export function productionHold(state: HoldState): ProductionHold | null {
   const field = fieldProduction(state);
   const plan = activityPlan(field);
-  if (plan.makers.length === 0) return null;
+  const idle = IDLE.flatMap((reason) => {
+    const found = idleField(state, reason);
+    return found ? [{ reason, found, plan: activityPlan(found.field) }] : [];
+  });
+  if (plan.makers.length === 0 && idle.length === 0) return null;
 
-  const { full, empty } = stockLimits(plan, (r) => state.resources[r]);
+  const stock = (r: ResourceType) => state.resources[r];
+  const { full, empty } = stockLimits(plan, stock);
   const none = full.map(() => false);
   const { efficiency, stations, powerOf } = fieldPower(state);
   const ecology = Math.max(0.01, Math.min(1, state.pollution.efficiencyMultiplier));
-  const price = plan.resources.map((r) => BASE_RESOURCE_PRICES[r]?.toNumber() ?? 0);
+  const pricesOf = (of: ActivityPlan) => of.resources.map((r) => BASE_RESOURCE_PRICES[r]?.toNumber() ?? 0);
+  const price = pricesOf(plan);
 
+  // Нетто, как у пика забега: руда, ушедшая в плавильню, уже посчитана сталью.
+  const valueOf = (solved: Activity, prices: readonly number[]): number =>
+    prices.reduce((sum, p, r) => sum + Math.max(0, solved.made[r] - solved.eaten[r]) * p, 0);
   const run = (change: Change = {}): Run => {
     const solved = solveActivity(plan, {
       full: change.full ?? full,
@@ -94,16 +134,25 @@ export function productionHold(state: HoldState): ProductionHold | null {
       power: powerOf(change.efficiency ?? efficiency),
       boost: change.boost,
     });
-    let value = 0;
-    // Нетто, как у пика забега: руда, ушедшая в плавильню, уже посчитана сталью.
-    price.forEach((p, r) => { value += Math.max(0, solved.made[r] - solved.eaten[r]) * p; });
-    return { value, activity: solved };
+    return { value: valueOf(solved, price), activity: solved };
   };
 
   const now = run();
   const free = run({ full: none, empty: none, efficiency: 1, boost: 1 / ecology });
-  const noise = Math.max(free.value, now.value) * NOTICEABLE;
-  if (free.value - now.value <= noise) return null;
+  /*
+   * Клетки, которых в поле нет вовсе: вне энергосети и на выработанной жиле. Сколько прибавится, верни их в
+   * работу при нынешних складах и энергии, и сколько они стоили бы сами по себе — второе нужно, когда мешает
+   * ещё и полный склад.
+   */
+  const idleCosts = idle.map(({ reason, found, plan: whole }) => {
+    const prices = pricesOf(whole);
+    const open = whole.resources.map(() => false);
+    const back = valueOf(solveActivity(whole, { ...stockLimits(whole, stock), power: powerOf(efficiency) }), prices);
+    const best = valueOf(solveActivity(whole, { full: open, empty: open, power: powerOf(1), boost: 1 / ecology }), prices);
+    return { reason, found, gain: back - now.value, alone: best - free.value, best };
+  });
+  const noise = Math.max(free.value, now.value, ...idleCosts.map((c) => c.best)) * NOTICEABLE;
+  if (free.value - now.value <= noise && idleCosts.every((c) => c.alone <= noise)) return null;
 
   const { activity } = now;
   /** Сколько ресурса просят здания, если сырья и места хватает. */
@@ -157,7 +206,15 @@ export function productionHold(state: HoldState): ProductionHold | null {
    * Бывает, держат две причины сразу, и снимать их поодиночке бесполезно: склад полон И руды нет.
    * Тогда называем ту, что сама по себе стоила бы дороже, — после неё игра назовёт вторую.
    */
-  const worst = dearest((c) => run(c.without).value - now.value) ?? dearest((c) => free.value - run(c.only).value);
+  const removing = dearest((c) => run(c.without).value - now.value);
+  const idleBack = idleCosts.filter((c) => c.gain > noise).sort((a, b) => b.gain - a.gain)[0];
+  if (idleBack && idleBack.gain > (removing?.loss ?? 0)) return idleHold(idleBack.reason, idleBack.found, idleBack.gain, state);
+  const alone = removing ? null : dearest((c) => free.value - run(c.only).value);
+  if (!removing) {
+    const idleAlone = idleCosts.filter((c) => c.alone > noise).sort((a, b) => b.alone - a.alone)[0];
+    if (idleAlone && idleAlone.alone > (alone?.loss ?? 0)) return idleHold(idleAlone.reason, idleAlone.found, idleAlone.alone, state);
+  }
+  const worst = removing ?? alone;
   if (!worst) return null;
   const lossPerSec = worst.loss;
 

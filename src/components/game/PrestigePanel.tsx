@@ -39,20 +39,22 @@ function chooseTab(): PrestigeTabId {
 /** Числа под названиями вкладок. Раз в секунду: ради них незачем обходить поле на каждом шаге игры. */
 function useNotes() {
   const second = useNowTicker(1000);
+  const restarts = useGameStore((s) => s.prestige.prestigeCount);
   return useMemo(() => {
     const state = useGameStore.getState();
     const needs = ascensionStatus(state);
-    const share = (line: { have: number; need: number }) => (line.need > 0 ? Math.min(1, line.have / line.need) : 1);
+    const lines = [needs.prestiges, needs.quantumPoints, needs.megastructures];
     const blueprints = availableBlueprints(selectChapterPrestige(state));
     return {
       blueprints: `${blueprints.filter((bp) => isBlueprintOwned(bp, state)).length} из ${blueprints.length}`,
       restart: isSandboxMap(state.maps?.currentMapId) ? 'песочница' : `+${formatPoints(needs.quantumPoints.pending)} QP`,
       ascension: needs.met
         ? `+${formatPoints(state.calculateAscensionGain())} AP`
-        : `${Math.floor(Math.min(share(needs.prestiges), share(needs.quantumPoints), share(needs.megastructures)) * 100)} %`,
+        : // «48 %» было долей самого отстающего условия, и чего именно — не говорило (bigplan 77).
+          `условий ${lines.filter((line) => line.met).length} из ${lines.length}`,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- раз в секунду
-  }, [second]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- раз в секунду и сразу после перезапуска
+  }, [second, restarts]);
 }
 
 export function PrestigePanel() {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SANDBOX_DEPOSIT_REFUSED } from '../constants/maps';
+import { FILE_RUN_DEPOSIT_REFUSED } from '../i18n/saveTexts';
 import { D } from '../math/format';
 import { goodsDepositRefusal, goodsWithdrawCheck, vaultShortfall } from './vaultGoods';
 
@@ -12,6 +13,8 @@ describe('товар в сейф биржи и обратно (bigplan 73)', () 
   it('вносить нельзя из песочницы и под долгом банку — даже своё со склада', () => {
     expect(put({})).toBeNull();
     expect(put({ sandbox: true })).toBe(SANDBOX_DEPOSIT_REFUSED);
+    expect(put({ fromFile: true })).toBe(FILE_RUN_DEPOSIT_REFUSED);
+    expect(put({ fromFile: false })).toBeNull();
     expect(put({ borrowed: 'Вы должны банку 500 ₡.' })).toBe('Вы должны банку 500 ₡.');
     expect(put({ held: D(0) })).toMatch(/нет/);
     expect(put({ amount: D(0) })).toMatch(/Укажите/);

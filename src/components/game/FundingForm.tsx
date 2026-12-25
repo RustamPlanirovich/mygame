@@ -147,7 +147,7 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
 }
 
 /** «осталось 987M, есть 4.2M · +20.1/с — ещё ≈ 13 ч» или «не производится · делает «Завод…» ▸». */
-function Outlook({ line: { left, stock, full, perSecond, seconds, source } }: { line: FundingOutlook }) {
+function Outlook({ line: { left, stock, full, waits, perSecond, seconds, source } }: { line: FundingOutlook }) {
   return (
     <p className="mt-1 text-content-muted">
       осталось {formatNumber(left)}, {stock.gt(0) ? `есть ${formatNumber(stock)}` : 'в запасе пусто'}
@@ -157,6 +157,8 @@ function Outlook({ line: { left, stock, full, perSecond, seconds, source } }: { 
         <>
           {' '}
           · <span className="text-accent">+{formatNumber(perSecond)}/с</span> — ещё ≈ {roughTime(seconds)}
+          {/* Срок — от выпуска, который сейчас стоит: пока склад полон, он не идёт. */}
+          {full && <span className="text-warning">, как только внесёте: склад полон</span>}
         </>
       ) : (
         source && (
@@ -166,7 +168,8 @@ function Outlook({ line: { left, stock, full, perSecond, seconds, source } }: { 
           </span>
         )
       )}
-      {full && seconds !== 0 && <span className="text-warning"> · склад полон: внесите, иначе копиться не будет</span>}
+      {waits && <span className="text-warning"> · склад полон, выпуск стоит: внесите — пойдёт дальше</span>}
+      {full && source && <span className="text-warning"> · склад полон</span>}
     </p>
   );
 }

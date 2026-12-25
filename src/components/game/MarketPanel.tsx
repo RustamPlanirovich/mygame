@@ -1,5 +1,5 @@
 /**
- * «Рынок»: четыре вкладки и строка о ценах над ними (bigplan 73).
+ * «Рынок»: четыре вкладки и строка о ценах над теми двумя, где торгуют с рынком базы (bigplan 73).
  *
  * Активная вкладка живёт в uiStore, а не в useState: сюда должен уметь переводить и внешний код — плашка «кто-то
  * покупает ваш материал» (features/marketNavigation.ts), цели и советы.
@@ -52,8 +52,9 @@ export function MarketPanel() {
 
   return (
     <div className="space-y-3 p-3">
-      <PriceClock />
       <Tabs items={items} value={tab} onChange={setTab} />
+      {/* К заявкам игроков и к контрактам событие не относится: там ждали, что чужая цена сменится через 29 секунд (bigplan 77). */}
+      {(tab === 'spot' || tab === 'trading') && <PriceClock />}
       {tab === 'spot' && <SpotPanel />}
       {tab === 'contracts' && <ContractsPanel />}
       {tab === 'trading' && <TradingPanel />}

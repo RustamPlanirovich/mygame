@@ -278,7 +278,7 @@ describe('топливо электростанций платформы', () =>
     expect(after.ore.amount.toNumber()).toBe(0);
     expect(status.tileStates).toEqual({ '0,0': 'no_fuel', '1,1': 'no_power' });
     expect([status.noFuel, status.noInput, status.noPower]).toEqual([1, 0, 1]);
-    expect(status.fuel).toEqual([{ resource: 'gasoline', share: 0, left: 0, grace: false }]);
+    expect(status.fuel).toEqual([{ resource: 'gasoline', share: 0, left: 0, grace: false, fill: 0 }]);
   });
 
   it('топлива на половину шага — половина мощности; полный бак — полная, и видно, на сколько его хватит', () => {
@@ -287,6 +287,21 @@ describe('топливо электростанций платформы', () =>
     expect(full.status.energyProduction).toBe(40);
     expect(full.resources.gasoline.amount.toNumber()).toBeCloseTo(99.5);
     expect(full.status.fuel[0].left).toBeCloseTo(199);
+  });
+
+  it('ставка у ресурса — разница склада, а не приход без сожжённого; выпуск целиком — отдельно (bigplan 77)', () => {
+    const well = building('well', { production: { gasoline: D(1.5) } });
+    const { status, resources: after } = computePlatformTick(input({
+      tiles: { '0,0': PETROL.id, '0,1': PETROL.id, '5,5': well.id },
+      buildingsById: new Map([[PETROL.id, PETROL], [well.id, well]]),
+      resources: tank(100),
+      dt: 0.2,
+    }));
+    expect(after.gasoline.production.toNumber()).toBeCloseTo(0.5);
+    expect(status.made.gasoline).toBeCloseTo(1.5);
+    // Встало всё — старая ставка не остаётся висеть.
+    const idle = computePlatformTick(input({ tiles: { '1,1': MINER.id }, resources: after, dt: 0.2 }));
+    expect(idle.resources.gasoline.production.toNumber()).toBe(0);
   });
 
   it('бак делят станции поровну, а завод берёт только то, что осталось', () => {

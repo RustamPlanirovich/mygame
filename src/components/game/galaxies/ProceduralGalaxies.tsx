@@ -10,6 +10,22 @@ import { ActionButton } from '../../ui';
 /** Номер первой процедурной: семь галактик каталога идут перед ней. */
 const FIRST_NUMBER = 8;
 
+const nextOf = (count: number, costMultiplier: number) => {
+  const number = FIRST_NUMBER + count;
+  return { number, cost: getDiscoveryCost(number, costMultiplier) };
+};
+
+/** Строка над каталогом: сами процедурные лежат под семью карточками, и до них не доматывали (bigplan 77). */
+export function ProceduralJump({ costMultiplier, onJump }: { costMultiplier: number; onJump: () => void }) {
+  const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
+  return (
+    <button type="button" className="place-link block text-left" onClick={onJump}>
+      Процедурные: открыто {galaxies.filter((g) => g.discovered).length} · следующая{' '}
+      {formatNumber(nextOf(galaxies.length, costMultiplier).cost)} ₡<span aria-hidden="true"> ▸</span>
+    </button>
+  );
+}
+
 export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number }) {
   const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
   const generate = useGameStore((s) => s.generateProceduralGalaxy);
@@ -19,10 +35,15 @@ export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number 
 
   // Те же числа, что берёт шаг: вклад каждой галактики и общий итог с пределом.
   const bonuses = galaxyBonusReport(galaxies);
-  const number = FIRST_NUMBER + galaxies.length;
-  const cost = getDiscoveryCost(number, costMultiplier);
+  const { number, cost } = nextOf(galaxies.length, costMultiplier);
   const lack = D(cost).sub(credits);
   const canSearch = galaxies.length === 0 || galaxies[galaxies.length - 1].discovered;
+  // Искали и открывали двумя нажатиями подряд, и второе ничего не стоило и ничего не решало (bigplan 77).
+  const openNext = () => {
+    generate();
+    const found = useGameStore.getState().proceduralGalaxies.galaxies.find((g) => !g.discovered);
+    if (found) explore(found.galaxyNumber);
+  };
   const sandbox = inSandbox ? 'В песочнице галактики не ищут' : null;
 
   return (
@@ -30,7 +51,7 @@ export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number 
       <h3 className="flex items-baseline justify-between gap-2 text-sm font-bold">
         Процедурные галактики
         <span className="text-[0.75rem] font-normal text-content-muted">
-          открыто {galaxies.filter((g) => g.discovered).length} из {galaxies.length}
+          открыто {galaxies.filter((g) => g.discovered).length}
         </span>
       </h3>
 
@@ -57,14 +78,14 @@ export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number 
         <ActionButton
           block
           tone="primary"
-          onClick={generate}
+          onClick={openNext}
           reason={sandbox ?? (lack.gt(0) ? `Не хватает ${formatNumber(lack)} ₡` : null)}
         >
-          Найти галактику №{number} · {formatNumber(cost)} ₡
+          Открыть галактику №{number} · {formatNumber(cost)} ₡
         </ActionButton>
       )}
 
-      {/* Новые сверху: действие — у последней найденной. */}
+      {/* Новые сверху. Кнопка у галактики остаётся для старых сейвов, где её нашли, но не открыли. */}
       {[...galaxies].reverse().map((galaxy) => {
         const feature = galaxy.generated.specialFeature;
         const color = getSpecialFeatureColor(feature);

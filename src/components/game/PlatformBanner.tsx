@@ -18,28 +18,28 @@ import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { formatRemaining } from '../../core/systems/jobs';
-import { platformBattle, platformBattleContext, platformHullWarning } from '../../core/systems/platformSafety';
-import type { PlatformThreat } from '../../core/systems/platformDefense';
+import { platformBattle, platformBattleContext, platformHullWarning, platformVerdict, type PlatformBattle } from '../../core/systems/platformSafety';
+import { PLATFORM_TURRET_IDS } from '../../core/systems/platformDefense';
 import { fuelAdvice } from '../../core/systems/platformFuel';
-import type { PlatformFuel } from '../../core/gameTypes';
 import { GameIcon } from '../ui/icons';
 import { Meter } from '../ui';
 import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 
 /** Что писать в строке состояния и каким цветом. */
 function describe(
-  threat: PlatformThreat,
-  ctx: { turretCount: number; guards: number; powered: boolean; fleetOpen: boolean; fuel: readonly PlatformFuel[] },
+  battle: PlatformBattle,
+  ctx: { building: number; fleetOpen: boolean },
 ): {
   text: string;
   tone: 'danger' | 'warning' | 'accent' | 'dim';
   hint?: string;
 } {
+  const { threat, defense, guards, powered } = battle;
   const inTime = (seconds: number | null) => (seconds === null ? '—' : formatRemaining(seconds * 1000));
   // Турели построены, но обесточены — это другая беда и другое лекарство, чем «турелей нет».
-  const starved = ctx.turretCount > 0 && !ctx.powered;
+  const starved = defense.turretCount > 0 && !powered;
   // Станция есть, а бак пуст: вторая станция не поможет (platformFuel.ts, bigplan 73).
-  const noFuel = ctx.fuel.length > 0 ? `У станций нет топлива. ${fuelAdvice(ctx.fuel)}` : null;
+  const noFuel = battle.fuelOut.length > 0 ? `У станций нет топлива. ${fuelAdvice(battle.fuelOut)}` : null;
 
   switch (threat.level) {
     case 'destroyed':
@@ -53,7 +53,9 @@ function describe(
         tone: 'danger',
         hint: starved
           ? noFuel ?? 'Обесточенная турель не стреляет. Нужна электростанция на самой платформе.'
-          : // Флот — глава 6: в пятой совет «пришлите флот» был невыполним (bigplan 58).
+          : ctx.building > 0
+            ? `Турелей строится: ${ctx.building}. До тех пор врагов сбивать нечем.`
+            : // Флот — глава 6: в пятой совет «пришлите флот» был невыполним (bigplan 58).
             `Врагов сбивать нечем. Постройте «Защитную Турель»${ctx.fleetOpen ? ' или пришлите флот' : ' на платформе'}.`,
       };
 
@@ -72,33 +74,20 @@ function describe(
 
     default: {
       // Тишина. Это единственный момент, когда игрок ещё успевает что-то построить, —
-      // поэтому про беззащитность говорим здесь, а не когда уже поздно.
-      const wave =
-        threat.secondsToNextWave > 0 ? ` · волна через ${formatRemaining(threat.secondsToNextWave * 1000)}` : '';
-
-      if (ctx.turretCount === 0 && ctx.guards === 0) {
-        return {
-          text: `Обороны нет${wave}`,
-          tone: 'warning',
-          hint: 'Первая же волна пойдёт прямо по корпусу.',
-        };
+      // поэтому про беззащитность говорим здесь, а не когда уже поздно. Слова — те же, что на карточке.
+      const verdict = platformVerdict(battle);
+      const tone = verdict.tone === 'ok' ? 'dim' : verdict.tone;
+      if (defense.turretCount === 0 && guards === 0) {
+        const hint = ctx.building > 0 ? `Турелей строится: ${ctx.building}.` : 'Первая же волна пойдёт прямо по корпусу.';
+        return { text: verdict.text, tone, hint };
       }
-      if (starved) {
-        return {
-          text: `Турели без энергии${wave}`,
-          tone: 'warning',
-          hint: noFuel ?? 'К началу волны платформе нужна своя электростанция.',
-        };
+      if (starved && guards === 0) {
+        return { text: verdict.text, tone, hint: noFuel ?? 'К началу волны платформе нужна своя электростанция.' };
       }
-      const hull = platformHullWarning(threat.hullRatio);
-      if (hull) {
-        return {
-          text: `Повреждена, ${hull}${wave}`,
-          tone: 'warning',
-          hint: 'Почините её в разделе «Платформы» до следующей волны.',
-        };
+      if (platformHullWarning(threat.hullRatio)) {
+        return { text: verdict.text, tone, hint: 'Чинят её в разделе «Платформы».' };
       }
-      return { text: `Тихо${wave}`, tone: 'dim' };
+      return { text: verdict.text, tone };
     }
   }
 }
@@ -124,15 +113,15 @@ export function PlatformBanner() {
       : null,
   );
   const buildings = useGameStore((s) => s.buildings);
-  const ships = useGameStore((s) => s.fleet.ships);
+  const fleet = useGameStore((s) => s.fleet);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
   const fleetOpen = useGameStore((s) => isSectionUnlocked('fleet', selectChapterPrestige(s)));
 
   const battle = useMemo(
-    () => platformBattleContext(buildings, ships, activePolicies, galaxies),
-    [buildings, ships, activePolicies, galaxies],
+    () => platformBattleContext(buildings, fleet, activePolicies, galaxies),
+    [buildings, fleet, activePolicies, galaxies],
   );
 
   const view = useMemo(() => {
@@ -142,20 +131,11 @@ export function PlatformBanner() {
      * Обесточенные турели не стреляют, и срок до разрушения считается по ним же — иначе плашка обещала бы
      * оборону, которой нет. Расчёт общий с карточкой платформы и разделом «Бой» (platformSafety.ts).
      */
-    const { defense, threat, guards, powered, fuelOut } = platformBattle(platform, battle, Date.now());
-
-    return {
-      defense,
-      threat,
-      guards,
-      status: describe(threat, {
-        turretCount: defense.turretCount,
-        guards,
-        powered,
-        fleetOpen,
-        fuel: fuelOut,
-      }),
-    };
+    const now = platformBattle(platform, battle, Date.now());
+    const building = Object.values(platform.grid.tileJobs ?? {}).filter(
+      (job) => job.kind === 'build' && (PLATFORM_TURRET_IDS as readonly string[]).includes(job.buildingId),
+    ).length;
+    return { ...now, status: describe(now, { building, fleetOpen }) };
   }, [platform, battle, fleetOpen]);
 
   if (!platform || !view) return null;

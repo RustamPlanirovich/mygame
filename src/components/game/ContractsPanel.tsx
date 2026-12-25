@@ -3,18 +3,23 @@
  *
  * Карточки стояли в порядке выдачи и все в полный рост: ради готовой листали мимо тех, к которым не успеть. А
  * за двадцатью недостающими единицами стали уходили на «Торговлю» с числом в голове — теперь кнопка стоит у строки.
+ *
+ * У готового полосы не нужны: он занимал 220 точек экрана четырьмя полными полосами, и пять готовых сдавали
+ * прокруткой и пятью нажатиями. Теперь груз — одной строкой, а «Сдать все» — над списком (bigplan 77).
  */
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useState } from 'react';
+import type Decimal from 'break_eternity.js';
 import type { Contract, ContractAnalysis, ContractResourceAnalysis, GameState } from '../../core/gameTypes';
 import { MAX_ACTIVE_CONTRACTS, contractMarketOf, useGameStore } from '../../features/gameStore';
 import {
-  CONTRACT_CREDIT_SHARE,
   CONTRACT_SPEED_BONUS_SHARE,
+  cargoSellValue,
   contractCredits,
   contractTitle,
   speedBonusText,
 } from '../../core/systems/contracts';
 import { byContractStage, contractStage, contractTopUp, topUpVerdict, type ContractTopUp } from '../../core/systems/contractOrder';
+import { deliverContracts, deliveryPay } from '../../core/systems/contractDelivery';
 import { buyUnitPrice, marketQuote } from '../../core/systems/marketPrice';
 import { pieces } from '../../core/systems/spotDeal';
 import { isTradeable } from '../../core/systems/spotMarket';
@@ -32,6 +37,8 @@ interface Card {
   /** Ровно то, что начислит сдача прямо сейчас: сумма зависит от рынка и от срока. */
   reward: string;
   verdict: string | null;
+  /** Что дала бы за тот же груз «Торговля»; null — рынок такого не берёт. */
+  marketValue: Decimal | null;
   /** Надбавка за скорость и сколько на неё осталось. */
   speed: { text: string; seconds: number } | null;
 }
@@ -64,12 +71,13 @@ function readCard(contract: Contract, state: GameState, openToBuy: ReadonlySet<s
     topUp,
     reward: rewardLabel({ ...contract.rewards, credits: contract.rewards.credits && pay.reward }),
     verdict: topUpVerdict(topUp.total, pay.reward.add(pay.bonus)),
+    marketValue: cargoSellValue(contract, market),
     speed: speedText ? { text: speedText, seconds: (half - now) / 1000 } : null,
   };
 }
 
 const cargoText = (contract: Contract): string =>
-  Object.entries(contract.requirements).map(([id, amount]) => `${resourceLabel(id)} ${pieces(amount)}`).join(', ');
+  Object.entries(contract.requirements).map(([id, amount]) => `${resourceLabel(id)} ${pieces(amount)}`).join(' · ');
 
 /** Когда соберётся само. Готовое молчит: у него полная полоса и кнопка «Сдать». */
 function supplyText(row: ContractResourceAnalysis): string {
@@ -110,9 +118,11 @@ function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card,
   const missing = analysis.perResource.filter((row) => row.remaining.gt(0));
   return (
     <div className="space-y-2">
-      {analysis.perResource.map((row) => (
-        <CargoRow key={row.resource} row={row} card={card} onBuy={onBuy} />
-      ))}
+      {missing.length === 0 ? (
+        <p className="text-xs text-content-secondary">{cargoText(contract)}</p>
+      ) : (
+        analysis.perResource.map((row) => <CargoRow key={row.resource} row={row} card={card} onBuy={onBuy} />)
+      )}
       {verdict && <p className="text-xs text-content-muted">{verdict}</p>}
       <p className="text-xs text-content-muted">
         Награда: <span className="font-semibold text-content-primary">{card.reward || 'нет'}</span>
@@ -121,6 +131,9 @@ function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card,
             {' '}
             и <span className="text-accent">{speed.text}</span> за скорость — ещё {formatTimeRemaining(speed.seconds)}
           </>
+        )}
+        {card.marketValue && (
+          <span className="block">«Торговля» за тот же груз даст {formatNumber(card.marketValue)} ₡.</span>
         )}
       </p>
       <ActionButton
@@ -141,6 +154,7 @@ export function ContractsPanel() {
   const buyResource = useGameStore((s) => s.buyResource);
   const openToBuy = useOpenSpotGoods();
   const refresh = useEverySecond();
+  const [told, setTold] = useState<string | null>(null);
 
   const now = Date.now();
   const state = useGameStore.getState();
@@ -159,16 +173,36 @@ export function ContractsPanel() {
     buyResource(offer.resource, offer.amount);
     refresh();
   };
-  const complete = (id: string) => {
-    completeContract(id);
+  const complete = (id: string | string[]) => {
+    setTold(completeContract(id) ?? 'Не сдан: груза на складе уже не хватает.');
     refresh();
   };
+  // Готовые могут просить один и тот же груз — считаем, скольким его хватит вместе.
+  const all = deliverContracts({
+    contracts: cards.filter((c) => c.stage === 'ready').map((c) => c.contract),
+    haveOf: (r) => state.resources[r].amount,
+    market: contractMarketOf(state),
+    now,
+  });
   const timeLeft = (contract: Contract) => formatTimeRemaining((contract.expiresAt - now) / 1000);
 
   return (
     <div className="space-y-2">
       {cards.length === 0 && (
         <EmptyState title="Сейчас контрактов нет" hint="Новый придёт сам в ближайшие минуты. Соберите груз — и сдайте его здесь." />
+      )}
+      {told && (
+        <p role="status" className="text-xs text-accent">
+          {told}
+        </p>
+      )}
+      {all.done.length > 1 && (
+        <ActionButton block tone="primary" onClick={() => complete(all.done.map((c) => c.id))}>
+          <span>
+            Сдать все готовые ({all.done.length})
+            <span className="block text-xs font-normal">{deliveryPay(all)}</span>
+          </span>
+        </ActionButton>
       )}
       {cards.filter((c) => c.stage !== 'late').map((card) => (
         <section key={card.contract.id} className={`rounded-md border p-2 ${card.stage === 'ready' ? 'border-accent' : 'border-edge'}`}>
@@ -209,10 +243,9 @@ export function ContractsPanel() {
       {/* Кредитами заказ платит меньше рынка намеренно (contracts.ts), и сказать об этом надо до сдачи (bigplan 71). */}
       <Fold title="Чем выгодны контракты" note={`${cards.length} из ${MAX_ACTIVE_CONTRACTS.get()}`}>
         <p className="text-xs text-content-muted">
-          Влиянием и очками исследований. Кредитами контракт платит {formatPercent(CONTRACT_CREDIT_SHARE.get(), 0)}{' '}
-          рыночной цены груза. Сдадите в первую половину срока — вся награда больше на{' '}
-          {formatPercent(CONTRACT_SPEED_BONUS_SHARE.get(), 0)}, и кредитами выйдет{' '}
-          {formatPercent(CONTRACT_CREDIT_SHARE.get() * (1 + CONTRACT_SPEED_BONUS_SHARE.get()), 0)} цены.
+          Влиянием и очками исследований. Кредитами контракт платит меньше «Торговли» — сколько она дала бы за тот же груз,
+          написано на карточке. Сдадите в первую половину срока — вся награда больше на{' '}
+          {formatPercent(CONTRACT_SPEED_BONUS_SHARE.get(), 0)}.
         </p>
       </Fold>
     </div>

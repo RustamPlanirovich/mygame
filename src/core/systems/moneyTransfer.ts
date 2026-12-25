@@ -10,6 +10,7 @@
  */
 import type Decimal from 'break_eternity.js';
 import { D, formatNumber } from '../math/format';
+import { FILE_RUN_DEPOSIT_REFUSED } from '../i18n/saveTexts';
 import { ownCredits } from './borrowedDeposit';
 
 export type MoneyPlace = 'cash' | 'account' | 'savings' | 'vault';
@@ -38,6 +39,8 @@ export interface MoneyFacts {
   debt: Decimal;
   /** «Творческий режим»: в сейф не вносим. */
   sandbox: boolean;
+  /** Партия из файла другой игры: в сейф не вносим до первого престижа. */
+  fromFile?: boolean;
   /** Прошлая операция с сейфом ждёт ответа сервера. */
   vaultWaiting: boolean;
 }
@@ -57,6 +60,7 @@ export function transferLimit(from: MoneyPlace, to: MoneyPlace, facts: MoneyFact
   const throughVault = from === 'vault' || to === 'vault';
   if (throughVault && facts.vaultWaiting) return none('Прошлая операция с сейфом ещё ждёт ответа сервера.');
   if (throughVault && facts.vault === null) return none('Сейф биржи не отвечает: проверьте связь и попробуйте ещё раз.');
+  if (to === 'vault' && facts.fromFile) return none(FILE_RUN_DEPOSIT_REFUSED);
   if (to === 'vault' && facts.sandbox) return none('На «Творческом режиме» внести в сейф биржи нельзя: добыча здесь ускорена.');
 
   let max: Decimal;

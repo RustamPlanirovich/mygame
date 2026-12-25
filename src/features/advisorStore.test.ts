@@ -16,6 +16,9 @@ let market: number;
 let advice: object[];
 /** Профиль риска, с которым клиент пришёл за советами. */
 let askedRisk: unknown;
+/** Сколько денег он при этом назвал и сколько у него в кассе базы. */
+let askedMoney: number;
+let cash: Decimal;
 /** Что ушло серверу для торговли без игрока и что он насчитал. */
 let offlineState: Record<string, unknown> | undefined;
 let offlineTrades: number;
@@ -55,7 +58,9 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => ({
     json: async () => {
       if (url.includes('advisor-recommendations')) {
-        askedRisk = JSON.parse(init!.body!).riskTolerance;
+        const asked = JSON.parse(init!.body!);
+        askedRisk = asked.riskTolerance;
+        askedMoney = Number(asked.balance);
         return { ok: true, recommendations: advice };
       }
       if (url.includes('/p2p/my/loans-as-borrower')) {
@@ -82,11 +87,11 @@ beforeEach(async () => {
   vi.resetModules();
   fin = await import('./financeStore');
   adv = await import('./advisorStore');
-  let credits = D(1e7);
+  cash = D(1e7);
   fin.registerGameCreditsAdapter({
-    read: () => credits,
-    add: (a: Decimal) => { credits = credits.add(a); },
-    spend: (a: Decimal) => { credits = credits.sub(a); return true; },
+    read: () => cash,
+    add: (a: Decimal) => { cash = cash.add(a); },
+    spend: (a: Decimal) => { cash = cash.sub(a); return true; },
   });
   fin.hydrateFinance({ bank: { balance: '0', savingsBalance: '0' }, fundModel: 2 });
   await sync();
@@ -161,11 +166,23 @@ describe('кнопка «Выполнить» (п. 134)', () => {
   });
 
   it('отказ называет причину и не помечает совет выполненным', async () => {
+    cash = D(0);
     const id = await recommend({ type: 'buy_stock', targetId: STOCK.id, amount: '5000' });
     const result = await advisor().executeRecommendation(id);
-    expect(result.success).toBe(false);
-    expect(result.error).toBeTruthy();
+    expect(result).toEqual({ success: false, error: 'Покупать не на что: на счёте в банке и в кассе базы пусто.' });
     expect(advisor().recommendations[0].executed).toBe(false);
+  });
+
+  it('счёт пуст, деньги в кассе — совет исполняется, как покупка во «Вложениях» (bigplan 77)', async () => {
+    // Сервер суммы не назвал: так он отвечал всем, у кого счёт в банке пуст.
+    const stock = await recommend({ type: 'buy_stock', targetId: STOCK.id, amount: '0' });
+    expect(askedMoney).toBe(1e7);
+    expect((await advisor().executeRecommendation(stock)).success).toBe(true);
+    // Не десятая часть кассы, а до предела дивидендов, 200 000 ₡, и комиссия 0.1 %.
+    expect(cash.toNumber()).toBeCloseTo(1e7 - 200_200, 0);
+    const fund = await recommend({ type: 'buy_fund', targetId: FUND, amount: '1000000' });
+    expect(await advisor().executeRecommendation(fund)).toEqual({ success: true, message: 'Вложено в фонд «Стабильный индекс»: 200.00K ₡' });
+    expect(Number(finance().bank.balance)).toBe(0);
   });
 
   it('«продать» продаёт всю позицию — и бумаги, и паи', async () => {
@@ -225,6 +242,30 @@ describe('автотрейдер (п. 133)', () => {
     advice = [{ type: 'buy_stock', targetId, amount: '500000', confidence: 0.9 }];
     for (let i = 0; i < 9; i++) await advisor().runAutoTrader();
     expect(Number(finance().positions[0].totalInvested)).toBeLessThanOrEqual(20_000);
+  });
+
+  it('кассу базы автотрейдер не трогает, а сверх предела фондов не покупает (bigplan 77)', async () => {
+    enableTrader();
+    advice = [{ type: 'buy_fund', targetId: FUND, amount: '15000', confidence: 0.9 }];
+    await advisor().runAutoTrader();
+    expect(finance().fundInvestments).toHaveLength(0);
+
+    setBalance(1_000_000);
+    finance().investInFund('high_dividend', D(200_000));
+    await advisor().runAutoTrader();
+    expect(finance().fundInvestments.map((i) => i.fundId)).toEqual(['high_dividend']);
+    expect(cash.toNumber()).toBe(1e7);
+  });
+
+  it('счёт кончился посреди захода — следующую покупку касса не оплачивает (bigplan 77)', async () => {
+    setBalance(10_000);
+    enableTrader();
+    advisor().updateAdvisorSettings({ maxInvestmentPercent: 50 });
+    advisor().stopAutoTrader();
+    advice = STOCK_DEFINITIONS.slice(0, 4).map((s) => ({ type: 'buy_stock', targetId: s.id, amount: '5000', confidence: 0.9 }));
+    await advisor().runAutoTrader();
+    expect(finance().positions.length).toBeGreaterThanOrEqual(2);
+    expect(cash.toNumber()).toBe(1e7);
   });
 
   it('пока ждали советов, открыли другой слот — сделок в нём не будет', async () => {

@@ -77,7 +77,7 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
       </header>
 
       <div>
-        <Meter value={hull} tone={hull < 0.25 ? 'danger' : hull < 0.5 ? 'warning' : 'accent'} />
+        <Meter value={hull} tone={hull < 0.25 ? 'danger' : hull < 0.75 ? 'warning' : 'accent'} />
         <p className="mt-1 text-content-muted">
           Корпус {formatNumber(platform.hp)} / {formatNumber(platform.maxHp)}
           {platform.maxArmor.gt(0) && ` · броня ${formatNumber(platform.armor)} / ${formatNumber(platform.maxArmor)}`}
@@ -101,7 +101,7 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
         <SendShip platform={platform} needed={verdict.tone !== 'ok'} />
       </div>
 
-      <PlatformStatus platform={platform} buildings={buildings} />
+      <PlatformStatus view={view} buildings={buildings} />
 
       <Fold title="Улучшения" note={UPGRADES.map(({ label }, i) => `${label.toLowerCase()} ${levels[i]}`).join(' · ')}>
         <ul className="space-y-1.5">

@@ -16,6 +16,7 @@ import type {
   LoanProduct,
   CreditScoreEvent,
 } from '../core/gameTypes.finance';
+import type { Notification } from '../core/gameTypes';
 import {
   FINANCE_CONFIG,
   INITIAL_FINANCE_STATE,
@@ -70,6 +71,9 @@ import {
   calculateEarlyPayoff,
   buildsCreditHistory,
   defaultLockReason,
+  duePayment,
+  installmentLeft,
+  isReminderDue,
   isOwedDefault,
   maxLoanForProduct,
   outstandingDebt,
@@ -78,8 +82,10 @@ import {
   trimLoans,
 } from '../utils/loanCalculator';
 import { D, formatNumber } from '../core/math/format';
+import { plural } from '../core/i18n/plural';
 import type { BankFacts } from '../core/systems/runLoss';
 import { shortageText, topUpPlan } from '../core/systems/bankTopUp';
+import type { IncomeRoom } from '../core/systems/incomeCap';
 import { moveBetween, transferRefusal, type BankPlace, type MoneyFacts } from '../core/systems/moneyTransfer';
 import { addNetWorthPoint, netWorthRows, netWorthTotal, type NetWorthRow, type OutsideMoney, type OwnMoney } from '../core/systems/netWorth';
 import { getServerStockPrices } from '../utils/marketApi';
@@ -121,9 +127,11 @@ interface FinanceStore extends FinanceState {
   makePayment: (
     loanId: string,
     amount: Decimal,
-    options?: { closeLoan?: boolean },
+    options?: { closeLoan?: boolean; at?: number },
   ) => { success: boolean; isFullyPaid: boolean; error?: string };
   payOffLoan: (loanId: string) => { success: boolean; error?: string };
+  /** Срок наступил — списать взнос из кассы самим, скоро наступит — предупредить. */
+  collectDueLoans: () => void;
   checkAllLoans: () => void;
   
   // Акции
@@ -196,8 +204,6 @@ export function isStockPriceSourceServer(): boolean {
   return serverAuthoritative && age >= 0 && age < SERVER_TRUST_MS;
 }
 
-/** Куда ведёт весть о просрочке. */
-const BANK_LOANS = { to: 'finance', tab: 'loans', loans: 'bank' } as const;
 const TRADING_CLOSED = 'Торги закрыты: ждём цены с сервера';
 
 /** Каталог только что пересоздан с базовыми ценами — прежний ответ сервера к нему не относится. */
@@ -233,7 +239,12 @@ export interface GameCreditsAdapter {
   add: (amount: Decimal) => void;
   /** Списать игровые кредиты. false — если не хватило. */
   spend: (amount: Decimal) => boolean;
+  /** Сообщение в «Журнал» партии. Нет его (юнит-тест стора) — показываем плашкой. */
+  notice?: (notice: BankNotice) => void;
 }
+
+/** Что банк сделал или сделает сам. Плашка гасла за секунды, а игрока в этот момент чаще всего нет (bigplan 77). */
+export type BankNotice = Pick<Notification, 'type' | 'title' | 'message' | 'link'>;
 
 let gameCredits: GameCreditsAdapter | null = null;
 
@@ -248,6 +259,12 @@ export function registerGameCreditsAdapter(adapter: GameCreditsAdapter): void {
  */
 function creditsWallet(): GameCreditsAdapter | null {
   return gameCredits;
+}
+
+/** Сообщение о кредите банка: в «Журнал», нажатие ведёт к долгу. */
+function tellAboutLoan(type: 'success' | 'info' | 'warning', title: string, message: string): void {
+  if (gameCredits?.notice) gameCredits.notice({ type, title, message, link: { to: 'finance', tab: 'loans', loans: 'bank' } });
+  else notify[type](`${title}. ${message}`, 10_000);
 }
 
 // ==========================================
@@ -426,11 +443,19 @@ export function incomeSummary(extraDebt: Decimal = D(0)): IncomeSummary {
  * Сколько принесёт за час ещё одна сумма во вкладе или фонде — теми же функциями, что начисление: с потолком и
  * долгами. «0.6 % от суммы» рядом с формой соврало бы всем, у кого вклад уже выше потолка (bigplan 73).
  */
-export function extraIncomePerHour(target: { kind: 'vault' } | { kind: 'fund'; id: string }, amount: Decimal): Decimal {
+export function extraIncomePerHour(target: { kind: 'vault' } | { kind: 'fund' | 'stock'; id: string }, amount: Decimal): Decimal {
   const state = useFinanceStore.getState();
   const after: FinanceStore =
     target.kind === 'vault'
       ? { ...state, bank: { ...state.bank, savingsBalance: D(state.bank.savingsBalance).add(amount).toString() } }
+      : target.kind === 'stock'
+      ? {
+          ...state,
+          positions: [
+            ...state.positions,
+            { stockId: target.id, shares: '0', avgBuyPrice: '0', totalInvested: '0', currentValue: amount.toString(), unrealizedPnL: '0', unrealizedPnLPercent: 0, dividendsReceived: '0', firstPurchaseDate: 0 },
+          ],
+        }
       : {
           ...state,
           fundInvestments: [
@@ -440,6 +465,16 @@ export function extraIncomePerHour(target: { kind: 'vault' } | { kind: 'fund'; i
         };
   const incomeOf = (s: FinanceStore) => sumOf(hourlyIncomeOf(ownInvestments(s) ?? withoutDebt(investmentsOf(s), outstandingDebt(s.loans))));
   return incomeOf(after).sub(incomeOf(state)).max(0);
+}
+
+/** Предел дохода и сколько под ним занято своими деньгами — для строки над формой и кнопки «До предела» (bigplan 77). */
+export function incomeRoom(kind: 'vault' | 'fund' | 'stock'): IncomeRoom {
+  const state = useFinanceStore.getState();
+  const own = ownInvestments(state) ?? withoutDebt(investmentsOf(state), outstandingDebt(state.loans));
+  const cap = { vault: FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP, fund: FUND_PRINCIPAL_CAP.get(), stock: DIVIDEND_PRINCIPAL_CAP.get() }[kind];
+  // Вложение без дохода места не занимает — как в `incomePerHour`.
+  const used = own.filter((i) => i.kind === kind && i.hourlyRate > 0).reduce((sum, i) => sum.add(i.value), D(0));
+  return { cap: D(cap), used: used.min(cap) };
 }
 
 /**
@@ -820,7 +855,8 @@ export const useFinanceStore = create<FinanceStore>()(
         return { success: true, loan };
       },
       
-      makePayment: (loanId: string, amount: Decimal, { closeLoan = false } = {}) => {
+      /** `at` — каким временем проведён платёж: списанный банком — своим сроком, даже если игрока не было. */
+      makePayment: (loanId: string, amount: Decimal, { closeLoan = false, at = Date.now() } = {}) => {
         const state = get();
         const loanIndex = state.loans.findIndex(l => l.id === loanId);
         
@@ -839,7 +875,7 @@ export const useFinanceStore = create<FinanceStore>()(
         }
         
         // Обрабатываем платёж. `paid` — сколько спишет банк: не больше остатка долга.
-        const { updatedLoan, payment, paid, isFullyPaid, onTime } = processLoanPayment(loan, amount, { closeLoan });
+        const { updatedLoan, payment, paid, isFullyPaid, onTime } = processLoanPayment(loan, amount, { closeLoan, now: at });
         
         /*
          * Платёж списывается из того же кошелька, куда пришло тело кредита — из игровых
@@ -860,7 +896,7 @@ export const useFinanceStore = create<FinanceStore>()(
         if (loan.status === 'defaulted') {
           if (isFullyPaid) creditEvent = { type: 'loan_paid', change: 0, description: 'Долг после дефолта погашен' };
         } else if (isFullyPaid) {
-          creditEvent = buildsCreditHistory(loan)
+          creditEvent = buildsCreditHistory(loan, at)
             ? { type: 'loan_paid', change: FINANCE_CONFIG.CREDIT_SCORE_LOAN_PAID, description: 'Кредит полностью выплачен' }
             : { type: 'loan_paid', change: 0, description: 'Кредит выплачен слишком быстро, рейтинг не изменился' };
         } else if (onTime) {
@@ -921,7 +957,58 @@ export const useFinanceStore = create<FinanceStore>()(
         return get().makePayment(loanId, earlyPayoffAmount, { closeLoan: true });
       },
       
+      /*
+       * ПЛАТЁЖ СПИСЫВАЕТ БАНК (bigplan 77). «Платежи списываются оттуда же» было написано давно, а списывать должен был
+       * сам игрок: кто поверил тексту, получал штраф 5 % при полной кассе. Взнос берём целиком или не берём вовсе: не
+       * хватило — дальше идёт обычная просрочка (checkAllLoans).
+       *
+       * Платежи за отсутствие проводятся каждый своим сроком: они вовремя, просто игрок их не видел.
+       */
+      collectDueLoans: () => {
+        const now = Date.now();
+        const byDate = [...get().loans].sort((a, b) => a.nextPaymentDate - b.nextPaymentDate);
+        for (const { id } of byDate) {
+          let paid = D(0);
+          let count = 0;
+          for (;;) {
+            const loan = get().loans.find(l => l.id === id);
+            const due = loan && duePayment(loan, now);
+            if (!loan || !due || !get().makePayment(id, due, { at: loan.nextPaymentDate }).success) break;
+            paid = paid.add(due);
+            count++;
+          }
+          const loan = get().loans.find(l => l.id === id);
+          if (count === 0 || !loan) continue;
+          tellAboutLoan(
+            'success',
+            count === 1 ? `Платёж по кредиту списан: ${formatNumber(paid)} ₡` : `Платежи по кредиту списаны (${count}): ${formatNumber(paid)} ₡`,
+            loan.status === 'active'
+              ? `Из кассы базы. Осталось ${formatNumber(D(loan.remainingBalance))} ₡, следующий платёж — ${new Date(loan.nextPaymentDate).toLocaleDateString('ru-RU')}.`
+              : `Из кассы базы. Кредит на ${formatNumber(D(loan.principal))} ₡ закрыт.`,
+          );
+        }
+
+        const soon = get().loans.filter(l => isReminderDue(l, now));
+        if (soon.length === 0) return;
+        const wallet = creditsWallet();
+        for (const loan of soon) {
+          const amount = installmentLeft(loan);
+          const cash = wallet ? wallet.read() : D(get().bank.balance);
+          const short = cash.lt(amount);
+          tellAboutLoan(
+            short ? 'warning' : 'info',
+            `Скоро платёж по кредиту: ${formatNumber(amount)} ₡`,
+            'Банк спишет его сам из кассы базы меньше чем через сутки. ' +
+              (short
+                ? `Сейчас там ${formatNumber(cash)} ₡: не хватит — штраф ${LOAN_MISSED_PENALTY_PERCENT.get()} % от остатка.`
+                : 'Денег в кассе хватает, оставьте их там.'),
+          );
+        }
+        set({ loans: get().loans.map(l => (soon.includes(l) ? { ...l, remindedFor: l.nextPaymentDate } : l)) });
+      },
+      
       checkAllLoans: () => {
+        get().collectDueLoans();
         const state = get();
         const now = Date.now();
         const checks = state.loans.map(loan => checkMissedPayments(loan, now));
@@ -945,11 +1032,13 @@ export const useFinanceStore = create<FinanceStore>()(
           newEvents.push(event);
 
           if (!isDefaulted) {
-            notify.warning(
-              `${title}: платёж просрочен, штраф ${LOAN_MISSED_PENALTY_PERCENT.get()}% от остатка. ` +
-              `Следующий срок — ${new Date(updatedLoan.nextPaymentDate).toLocaleDateString('ru-RU')}`,
-              10_000,
-              { link: BANK_LOANS },
+            const left = FINANCE_CONFIG.MISSED_PAYMENTS_TO_DEFAULT - updatedLoan.missedPayments;
+            tellAboutLoan(
+              'warning',
+              `${title}: платёж просрочен`,
+              `В кассе базы не нашлось ${formatNumber(installmentLeft(updatedLoan))} ₡. Штраф ${LOAN_MISSED_PENALTY_PERCENT.get()} % от остатка, ` +
+              `следующий срок — ${new Date(updatedLoan.nextPaymentDate).toLocaleDateString('ru-RU')}. ` +
+              `Ещё ${left} ${plural(left, 'просрочка', 'просрочки', 'просрочек')} — и банк взыщет весь долг.`,
             );
             return updatedLoan;
           }
@@ -978,13 +1067,12 @@ export const useFinanceStore = create<FinanceStore>()(
           const pledgedElsewhere = pledgedSavings(state.loans.filter(l => l.id !== updatedLoan.id));
           savings = savings.sub(take(savings.sub(pledgedElsewhere)));
 
-          notify.error(
+          tellAboutLoan(
+            'warning',
+            `${title}: банк взыскал долг`,
             debt.gt(0)
-              ? `${title}: дефолт. Банк списал всё, что нашёл, остался долг ${formatNumber(debt)} ₡`
-              : `${title}: дефолт. Долг ${formatNumber(D(updatedLoan.remainingBalance))} ₡ взыскан полностью`,
-            10_000,
-            // Не отказ на нажатие: деньги забрали без игрока, и перечитать это он должен смочь (bigplan 77).
-            { link: BANK_LOANS, log: true },
+              ? `Платежи просрочены ${updatedLoan.missedPayments} раза. Списано всё, что нашлось, остался долг ${formatNumber(debt)} ₡: пока он есть, новых кредитов не будет.`
+              : `Платежи просрочены ${updatedLoan.missedPayments} раза. Долг ${formatNumber(D(updatedLoan.remainingBalance))} ₡ списан полностью.`,
           );
           return { ...updatedLoan, remainingBalance: debt.toString() };
         });

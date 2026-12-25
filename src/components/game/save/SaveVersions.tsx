@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NO_VERSIONS_TEXT, partyLine, versionNote, whenText, type PartySummary } from '../../../core/i18n/saveTexts';
-import { saveProblemText } from '../../../features/savePolicy';
+import { agoText, saveProblemText } from '../../../features/savePolicy';
 import { getVersionsSummary } from '../../../features/saveSummary';
 import { getSaveHistory, type SaveVersion } from '../../../features/saveTransport';
 import { SkeletonRows } from '../../ui';
@@ -15,6 +15,7 @@ import { SaveRow } from './SaveRow';
 
 /** Сколько версий видно сразу: за вчерашней приходят реже, чем за той, что была час назад. */
 const PREVIEW = 3;
+const DAY_MS = 86_400_000;
 
 export function SaveVersions({
   saveId,
@@ -83,11 +84,13 @@ export function SaveVersions({
       {(all ? versions : versions.slice(0, PREVIEW)).map((version) => {
         const when = whenText(version.savedAt, now);
         const party = partyLine(summaries[version.id]);
+        // «25 мин назад» — рядом со временем: вспоминают не час, а «перед тем, как я всё снёс» (bigplan 77).
+        const age = now - Date.parse(version.savedAt);
         return (
           <SaveRow
             key={version.id}
-            title={when}
-            meta={[party, versionNote(version.reason)].filter(Boolean).join(' · ')}
+            title={age < DAY_MS ? `${when} · ${agoText(age)}` : when}
+            meta={[partyLine(summaries[version.id], { full: true }), versionNote(version.reason, version.detail)].filter(Boolean).join(' · ')}
             action={
               <button
                 type="button"

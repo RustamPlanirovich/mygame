@@ -8,10 +8,12 @@ import { serializeGame, SAVE_VERSION } from './gameSave';
 import { useGameStore } from './gameStore';
 import {
   agoText,
+  asFileRun,
   autosaveDelayMs,
   classifySaveFailure,
   compareWorking,
   createSerialWriter,
+  isReadableSave,
   parseSaveFile,
   parseSnapshot,
   pickWriterId,
@@ -199,6 +201,35 @@ describe('файл сохранения', () => {
     };
     expect(file({ slotId: 7, seq: 3 })).toBe(3);
     for (const mark of [{ slotId: 8, seq: 3 }, { slotId: 7, seq: -1 }, 'x', undefined]) expect(file(mark)).toBe(0);
+  });
+
+  it('файл из партии, открытой из чужого файла, несёт замок дальше (bigplan 77)', () => {
+    const mark = (vaultMark: unknown) => {
+      const parsed = parseSaveFile(JSON.stringify({ resources: {}, buildings: [], grid: {}, saveVersion: 1, vaultMark }), SAVE_VERSION);
+      return parsed.ok ? parsed.vault : null;
+    };
+    expect(mark({ slotId: 7, seq: 3, fileRun: { prestiges: 2, ascensions: 0 } })).toEqual({ slotId: 7, seq: 3, fileRun: { prestiges: 2, ascensions: 0 } });
+    expect(mark({ slotId: 7, seq: 3 })).toEqual({ slotId: 7, seq: 3 });
+    // Испорченные счётчики замка не снимают: ноль — самое раннее, и снимет его первый же престиж.
+    expect(asFileRun({ prestiges: 'x', ascensions: -4 })).toEqual({ prestiges: 0, ascensions: 0 });
+    for (const none of [null, undefined, 5, []]) expect(asFileRun(none)).toBeNull();
+  });
+});
+
+describe('читается ли сейв (bigplan 77)', () => {
+  it('испорченная главная секция — отказ и в файле, и в копии: вместо базы открывалась пустая площадка', () => {
+    const whole = { resources: {}, buildings: [], grid: { tiles: {} }, saveVersion: 1 };
+    expect(isReadableSave(whole)).toBe(true);
+    for (const broken of [{ grid: { tiles: [] } }, { grid: 'x' }, { grid: [] }, { buildings: {} }, { resources: [] }]) {
+      expect(isReadableSave({ ...whole, ...broken }), JSON.stringify(broken)).toBe(false);
+      expect(parseSaveFile(JSON.stringify({ ...whole, ...broken }), SAVE_VERSION)).toEqual({ ok: false, error: 'NOT_A_SAVE' });
+    }
+  });
+
+  it('старая партия без одной из секций открывается, а не-сейв — нет', () => {
+    expect(isReadableSave({ resources: {}, buildings: [] })).toBe(true);
+    expect(isReadableSave({ grid: {} })).toBe(true);
+    for (const alien of [null, 'x', [], {}, { saveVersion: 1 }]) expect(isReadableSave(alien)).toBe(false);
   });
 });
 

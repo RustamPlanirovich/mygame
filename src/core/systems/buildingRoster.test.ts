@@ -72,11 +72,15 @@ describe('список стоящих зданий', () => {
 
   it('на платформе причину берёт у её тика', () => {
     const platform = {
-      buildings: base.buildings,
-      grid: { ...base.grid, tiles: { '1,1': 'miner_mk1' }, tileJobs: {}, tileDisabled: {} },
-      status: { tileStates: { '1,1': 'no_power' } },
+      // Как в игре: собственный список зданий у платформы пуст, стоящее знает только сетка (bigplan 77).
+      buildings: [],
+      grid: { ...base.grid, tiles: { '1,1': 'miner_mk1', '2,2': 'fuel_power_plant_mk1' }, tileJobs: {}, tileDisabled: {} },
+      status: { tileStates: { '1,1': 'no_power', '2,2': 'no_fuel' } },
     } as unknown as SpacePlatform;
-    expect(platformRoster(platform)[0].issues[0].problem).toEqual({ kind: 'unpowered' });
+    const rows = platformRoster(platform, base.buildings);
+    const problemOf = (id: string) => rows.find((g) => g.buildingId === id)?.issues[0].problem;
+    expect(problemOf('miner_mk1')).toEqual({ kind: 'unpowered' });
+    expect(problemOf('fuel_power_plant_mk1')).toEqual({ kind: 'no_fuel' });
   });
 
   it('называет все причины вида, а не одну: «стоят 1 из 2» прятало вторую плавильню', () => {

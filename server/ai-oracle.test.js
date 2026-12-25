@@ -133,7 +133,8 @@ describe('работа оракула', () => {
     const { saved, requests } = await cycle(JSON.stringify({
       stocks: { [id]: 'Пояснение' }, marketNarrative: 'Обзор', marketConditions: 'Условия',
       stockPredictions: STOCKS.map((s) => ({ stockId: s.id, predictedDirection: 'up', predictedChange: 20, confidence: 1 })),
-      conservative: { [getLocalRecommendations().conservative[0].targetId]: 'Надёжно' },
+      // Осторожному в этот час может быть нечего посоветовать — поясняем того, кому есть что.
+      aggressive: { [getLocalRecommendations().aggressive[0].targetId]: 'Надёжно' },
     }));
     expect(Object.values(saved).map((doc) => doc.source)).toEqual(['ai', 'ai', 'ai']);
     expect(numbers(saved.market_prediction)).toEqual(numbers(getLocalMarketPrediction()));

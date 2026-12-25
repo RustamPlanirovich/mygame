@@ -328,7 +328,7 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
 }
 
 /** Какую долю нужды закрывает доступное. Миллиардная доля — погрешность сложения, а не нехватка. */
-function coverage(available: number, need: number): number {
+export function coverage(available: number, need: number): number {
   if (!(need > 0) || available >= need * (1 - 1e-9)) return 1;
   return Math.max(0, available / need) || 0;
 }
@@ -478,6 +478,8 @@ export interface EnergyFlow {
   /** 0..1 — какая часть нужного достаётся культуре и фермам: их гасят раньше остальных. */
   shed: number;
   outputBoost: number;
+  /** 0..1 — доля выработки от солнца: «Культура» говорит по ней, сколько панелей осталось до прибавки. */
+  cleanShare: number;
 }
 
 export const EMPTY_ENERGY_FLOW: EnergyFlow = Object.freeze({
@@ -488,6 +490,7 @@ export const EMPTY_ENERGY_FLOW: EnergyFlow = Object.freeze({
   supportOffGrid: 0,
   shed: 1,
   outputBoost: 1,
+  cleanShare: 0,
 });
 
 /**

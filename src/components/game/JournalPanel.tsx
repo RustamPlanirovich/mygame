@@ -21,7 +21,6 @@ import { useUiStore, type JournalTabId } from '../../features/uiStore';
 import { IcarusAdvice } from './IcarusLog';
 import { missedCount } from '../../core/systems/noticeLog';
 import { NoticeLog } from './NoticeLog';
-import { PlaceLink } from './PlaceLink';
 
 /** Клетка, о которой речь: «жила кончается: клетка (4, 7)». Её здание снесли — вести уже некуда. */
 function tileOf(text: string, tiles: Record<string, unknown>): string | null {
@@ -64,7 +63,6 @@ export function JournalPanel() {
           {/* Свежие — сверху: сюда приходят за тем, что только что пропустили. */}
           {[...log].reverse().map((entry) => {
             const { name, text } = spokenBy(entry);
-            const tile = tileOf(text, tiles);
             return (
             <div key={`${entry.id}_${entry.at}`} className="rounded-md border border-edge bg-surface-3 px-2 py-1.5">
               <div className="flex items-baseline gap-2">
@@ -78,12 +76,8 @@ export function JournalPanel() {
               <p className="mt-0.5 text-sm leading-snug text-content-primary">{text}</p>
               {/* Та же ссылка «туда, о чём речь», что и в логе на карте. */}
               <div className="mt-1 empty:hidden">
-                <IcarusAdvice lineId={entry.id} />
-                {tile && (
-                  <span className="text-xs">
-                    <PlaceLink target={{ to: 'tile', key: tile }}>Показать</PlaceLink>
-                  </span>
-                )}
+                {/* Клетку помнит сама запись; у реплик, сказанных раньше, её читаем из текста. */}
+                <IcarusAdvice entry={{ id: entry.id, tile: entry.tile ?? tileOf(text, tiles) ?? undefined }} />
               </div>
             </div>
             );

@@ -188,7 +188,7 @@ describe.skipIf(!url)('Восстановление доступа — PostgreSQ
 
   it('форма узнаёт, что письмо отправить можно, и куда писать без него', async () => {
     const { body } = await api('/api/auth/recovery', { method: 'GET' });
-    expect(body).toMatchObject({ ok: true, email: true, contact: '@support_team', passwordMinLength: 8 });
+    expect(body).toMatchObject({ ok: true, email: true, contact: '@support_team', passwordMinLength: 8, renameDays: 7 });
   });
 
   it('аккаунт, сохранённый с заглавными, находится по адресу в любом регистре; у дублей точное совпадение первым', async () => {

@@ -11,7 +11,7 @@ import { TECHNOLOGIES, getTechnologyForBuilding } from '../constants/technologie
 import type { ResourceType, TechnologyId, TradeResourceType } from '../gameTypes';
 import { D } from '../math/format';
 import { buildingGateOf, type BuildingAccessState } from './buildingAccess';
-import { isSpotBuyOpen, isStockFull, openSpotGoods, spotBuyLock, spotChips, spotGoods } from './spotMarket';
+import { closedSpotGoods, isSpotBuyOpen, isStockFull, openSpotGoods, spotBuyLock, spotChips, spotGoods, unsellable } from './spotMarket';
 
 const ALL_TECH = Object.fromEntries(Object.keys(TECHNOLOGIES).map((id) => [id, true]));
 const state = (over: { tech?: Record<string, boolean>; prestige?: number; blueprints?: string[]; culture?: number } = {}) =>
@@ -66,6 +66,23 @@ describe('покупка на рынке базы', () => {
       expect(lock?.kind, r).toBe('blueprint');
       expect(lock?.text, r).toContain('чертёж');
     }
+  });
+
+  it('закрытые товары собраны по тому, чем открываются; открытых среди них нет (bigplan 77)', () => {
+    const gate = state();
+    const groups = closedSpotGoods(MARKET_RESOURCES, BUILDINGS_WITH_PROXIMITY, gate);
+    const listed = groups.flatMap((g) => g.goods);
+    expect(listed.length).toBe(MARKET_RESOURCES.length - openSpotGoods(BUILDINGS_WITH_PROXIMITY, gate).length);
+    expect(new Set(listed).size).toBe(listed.length);
+    const names = groups.map((g) => g.lock.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const g of groups) for (const r of g.goods) expect(spotBuyLock(r, BUILDINGS_WITH_PROXIMITY, gate)?.name, r).toBe(g.lock.name);
+  });
+
+  it('не продаётся то, что лежит и рынку не нужно; отходы и энергию не называем', () => {
+    const amounts = { chemicals: 17_800, dark_matter: 20, waste: 500, energy: 1e6, steel: 100, streaming_service: 0.5 };
+    const resources = Object.fromEntries(Object.entries(amounts).map(([r, n]) => [r, { amount: D(n) }])) as never;
+    expect(unsellable(resources)).toEqual(['chemicals', 'dark_matter']);
   });
 
   it('список и ответ про один товар совпадают на любом наборе технологий', () => {

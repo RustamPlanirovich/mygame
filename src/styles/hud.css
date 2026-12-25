@@ -188,8 +188,8 @@ body[data-hud] {
  */
 /*
  * РАЗМЕРЫ ПОЛОСЫ — в одном месте: от правого края полосы отступают карточка цели, рамка поля и всё,
- * что всплывает над картой. С подписями она шире (bigplan 73), а на узком или низком окне подписи
- * уходят: семь кнопок с ними не помещались на телефоне боком.
+ * что всплывает над картой. С подписями она шире (bigplan 73). Подписи видны всегда: на планшете и на телефоне боком
+ * наведения нет, и восемь значков без слов оставались немыми (bigplan 77). На низком окне мельче и значок, и слово.
  */
 .hud-map {
   --hud-gap: 8px;
@@ -200,9 +200,9 @@ body[data-hud] {
   /* Высота нижней полосы телефона: над ней стоят панель раздела и угол со строкой ИКАРа. */
   --hud-bottom: 0px;
 }
-@media (max-width: 1099px), (max-height: 559px) {
+@media (max-height: 559px) {
   .hud-map {
-    --hud-rail-btn: 40px;
+    --hud-rail-btn: 80px;
     --hud-rail-btn-h: 40px;
   }
 }
@@ -360,6 +360,49 @@ body[data-hud] {
 .hud-chip-meter,
 .hud-wave-icon {
   display: none;
+}
+/* Место под число и скорость — всегда: чип менял ширину, и соседи уезжали из-под курсора (bigplan 77). */
+.hud-pins .hud-chip-value {
+  min-width: 5ch;
+}
+.hud-pins .hud-chip-delta {
+  min-width: 6ch;
+}
+/* Лента и сам чип обрезают то, что снаружи: рамку фокуса рисуем внутрь, иначе с клавиатуры её не видно. */
+:is(.hud-chip, .hud-tool, .hud-alarm, .hud-rail-btn):focus-visible {
+  outline-offset: -3px;
+}
+/* Узкий телефон: очки исследований обрывались на «1.86» — пол-буквы, а дальше ряд молча прокручивался (bigplan 77). */
+@media (max-width: 399px) {
+  .hud-chips .hud-chip {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  /* Прирост — в листе по касанию; убыль остаётся: о ней надо знать сразу. */
+  .hud-chips .hud-chip-delta:not(.text-danger) {
+    display: none;
+  }
+  .hud-tool {
+    padding-inline: 6px;
+  }
+  /* Облако — только когда ему есть что сказать; сохранить самому можно в «Сохранениях». */
+  .hud-save[data-quiet] {
+    display: none;
+  }
+}
+
+/* Планшет и телефон боком: на имена чисел места нет, их говорит лист по касанию. */
+@media (max-width: 1199px) {
+  .hud-chips .hud-chip-name {
+    display: none;
+  }
+}
+/* Ряд валют прокручивается, а полосы у него нет: край тает, пока за ним что-то есть. */
+@media (max-width: 1199px) {
+  .hud-chips {
+    padding-right: 14px;
+    mask-image: linear-gradient(90deg, rgb(0 0 0) calc(100% - 16px), transparent);
+  }
 }
 
 @media (min-width: 768px) {
@@ -749,9 +792,16 @@ body[data-hud] {
   line-height: 1;
   white-space: nowrap;
 }
-@media (max-width: 1099px), (max-height: 559px) {
+@media (max-height: 559px) {
+  .hud-rail:not(.hud-rail--bottom) .hud-rail-btn {
+    gap: 2px;
+  }
+  [data-hud] .hud-rail:not(.hud-rail--bottom) .hud-rail-btn .game-icon {
+    width: 17px;
+    height: 17px;
+  }
   .hud-rail:not(.hud-rail--bottom) .hud-rail-label {
-    display: none;
+    font-size: 10px;
   }
 }
 /* «Ждёт вас» — у значка, а не в углу кнопки: в углу его принимали за счётчик соседней. */
@@ -1021,6 +1071,64 @@ body[data-hud] {
   font-size: 11px;
   line-height: 1;
 }
+/*
+ * Низкое окно с мышью (bigplan 77): на ноутбуке под краем лежали до 13 пунктов из 32 — вся «Экономика» и «Люди», и ничто
+ * о них не говорило. Пальцу такие кнопки малы, поэтому только для мыши.
+ */
+@media (min-width: 768px) and (max-height: 960px) and (pointer: fine) {
+  .hud-menu {
+    padding: 6px 12px 8px;
+  }
+  .hud-menu-title {
+    height: 18px;
+  }
+  .hud-menu-grid {
+    gap: 4px;
+  }
+  .hud-menu-item {
+    min-height: 34px;
+  }
+  .hud-menu-group + .hud-menu-group {
+    margin-top: 4px;
+  }
+}
+@media (min-width: 768px) and (max-height: 820px) and (pointer: fine) {
+  .hud-menu {
+    padding: 3px 12px 4px;
+  }
+  .hud-menu-title {
+    height: 16px;
+  }
+  .hud-menu-grid {
+    gap: 3px;
+  }
+  .hud-menu-item {
+    min-height: 28px;
+    padding-block: 1px;
+    line-height: 1.08;
+  }
+  .hud-menu-group + .hud-menu-group {
+    margin-top: 2px;
+  }
+  .hud-menu-foot {
+    height: 36px;
+    gap: 2px;
+  }
+  [data-hud] .hud-drawer:has(.hud-menu) .hud-drawer-header {
+    height: 40px;
+  }
+}
+/* Всё равно не влезло — нижний край тонет в тени, пока список не докручен. Высоты тень не прибавляет. */
+.hud-menu[data-more]::after {
+  content: '';
+  position: sticky;
+  bottom: -10px;
+  display: block;
+  height: 40px;
+  margin: -40px -12px 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgb(var(--c-ink-925)));
+}
 @media (max-width: 767px) {
   .hud-menu-item {
     gap: 5px;
@@ -1256,6 +1364,31 @@ body[data-hud] {
   background: rgb(var(--c-ink-800) / 0.6);
 }
 
+/* «‹ Рынок» — с именем, поэтому не квадрат; длинное имя уступает заголовку раздела (bigplan 77). */
+[data-hud] .hud-drawer-btn.hud-drawer-back {
+  width: auto;
+  max-width: 38%;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 0 9px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+[data-hud] .hud-drawer-header:has(.hud-drawer-back) .hud-drawer-title {
+  gap: 7px;
+  font-size: 16px;
+  letter-spacing: 0.03em;
+}
+@media (max-width: 429px) {
+  [data-hud] .hud-drawer .hud-drawer-header:has(.hud-drawer-back) .hud-drawer-title {
+    font-size: 15px;
+    letter-spacing: 0;
+  }
+  [data-hud] .hud-drawer-header:has(.hud-drawer-back) .hud-drawer-title .game-icon {
+    display: none;
+  }
+}
+
 /* Телефон: заголовок ниже, иначе меню уходило за край на строку больше. */
 @media (max-width: 767px), (max-height: 500px) {
   [data-hud] .hud-drawer .hud-drawer-header {
@@ -1285,7 +1418,34 @@ body[data-hud] {
     height: 40px;
   }
 }
+/* Боком высоты на три ряда над списком нет: «Склад» показывал одну строку из семи, «Строительство» — одно здание (bigplan 77). */
 @media (max-height: 500px) {
+  .hud-tabs-short {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .hud-tabs-short > * {
+    flex: none;
+  }
+  /* Крестик — в строку к поиску, а не отдельным рядом с заголовком. */
+  .hud-warehouse {
+    max-height: calc(100dvh - 76px);
+    padding-top: 8px;
+  }
+  .hud-warehouse > :first-child {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 1;
+    margin: 0;
+  }
+  .hud-warehouse > :first-child > :first-child {
+    display: none;
+  }
+  .hud-warehouse > :first-child + * {
+    margin: 0 44px 8px 0;
+  }
   .hud-menu-foot {
     height: 36px;
     flex-direction: row;

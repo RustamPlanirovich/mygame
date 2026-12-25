@@ -101,6 +101,21 @@ export function refuseWrite(reason: SaveReason, c: WriteConditions): string | nu
   return null;
 }
 
+/**
+ * Партия открыта из файла другой игры: в сейф биржи она не вносит до первого престижа (bigplan 77; server/file-run.js —
+ * замок там). Внутри — счётчики на момент открытия файла. Вкладка возит отметку с собой: у копии и у «Играть здесь» сервер
+ * сам не знает, какую партию ему прислали.
+ */
+export interface FileRun {
+  prestiges: number;
+  ascensions: number;
+}
+
+const asCount = (value: unknown): number => (typeof value === 'number' && value > 0 ? Math.floor(value) : 0);
+
+export const asFileRun = (raw: unknown): FileRun | null =>
+  isObject(raw) ? { prestiges: asCount(raw.prestiges), ascensions: asCount(raw.ascensions) } : null;
+
 /** Что значит отказ сервера и что с ним делать. */
 export type SaveFailure =
   /** Последним писали мы сами, но ответ потерялся: взять версию и повторить. */
@@ -168,6 +183,7 @@ export interface WorkingInfo {
   updatedAt?: string | null;
   /** Последняя операция сейфа в этой игре. null — сервер старой сборки. */
   vaultSeq?: number | null;
+  fileRun?: FileRun | null;
 }
 
 /** Сверка после возвращения во вкладку: на сервере всё ещё наша версия? */
@@ -255,9 +271,25 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
 /**
- * Похож ли файл на сейв. Без проверки любой JSON открылся бы «успешно»: загрузчик терпим и на месте
- * недостающих секций ставит начальные — игрок получил бы пустую базу вместо своей.
+ * Читается ли сейв — одно правило на вход в игру, открытие копии и файл (bigplan 77).
+ *
+ * Недостающую секцию загрузчик заполнит начальной: у старых партий её и не было. А секция не того вида (поле — списком,
+ * здания — словом) — это порча, и на её месте тоже встала бы начальная: файл с испорченным полем принимался, и вместо
+ * базы открывалась пустая площадка. Нет ни одной из главных — это вообще не сейв.
  */
+export function isReadableSave(save: unknown): boolean {
+  if (!isObject(save)) return false;
+  const { resources, buildings, grid } = save;
+  const absent = (value: unknown) => value === undefined || value === null;
+  if (absent(resources) && absent(buildings) && absent(grid)) return false;
+  return (
+    (absent(resources) || isObject(resources)) &&
+    (absent(buildings) || Array.isArray(buildings)) &&
+    (absent(grid) || (isObject(grid) && (absent(grid.tiles) || isObject(grid.tiles))))
+  );
+}
+
+/** Похож ли файл на сейв: в файле обязаны быть все главные секции, его пишет сама игра. */
 export function parseSaveFile(
   text: string,
   clientVersion: number,
@@ -268,20 +300,24 @@ export function parseSaveFile(
   } catch {
     return { ok: false, error: 'NOT_A_SAVE' };
   }
-  if (!isObject(data) || !isObject(data.resources) || !Array.isArray(data.buildings) || !isObject(data.grid)) {
+  if (!isObject(data) || !isReadableSave(data) || !data.resources || !data.buildings || !data.grid) {
     return { ok: false, error: 'NOT_A_SAVE' };
   }
   if (Number(data.saveVersion) > clientVersion) return { ok: false, error: 'CLIENT_OUTDATED' };
   const { vaultMark, ...save } = data;
   const slotId = isObject(vaultMark) ? asId(vaultMark.slotId) : null;
   const seq = isObject(vaultMark) ? asVaultSeq(vaultMark.seq) : null;
-  return { ok: true, data: save, vault: slotId !== null && seq !== null ? { slotId, seq } : null };
+  if (slotId === null || seq === null) return { ok: true, data: save, vault: null };
+  const fileRun = asFileRun((vaultMark as Record<string, unknown>).fileRun);
+  return { ok: true, data: save, vault: { slotId, seq, ...(fileRun ? { fileRun } : {}) } };
 }
 
 /** Отметка в файле сохранения: из какой он игры и какие операции сейфа биржи в нём учтены (п. 205). */
 export interface VaultMark {
   slotId: number;
   seq: number;
+  /** Файл сделан из партии, которая сама открыта из чужого файла: замок едет дальше. */
+  fileRun?: FileRun;
 }
 
 /**

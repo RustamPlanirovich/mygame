@@ -17,6 +17,7 @@
 import { isAuthenticated } from '../utils/settingsApi';
 import {
   classifySaveFailure,
+  asFileRun,
   asVaultSeq,
   compareWorking,
   createSerialWriter,
@@ -189,6 +190,7 @@ export function createSaveWriter(deps: SaveWriterDeps) {
             ...(s.takeover ? { takeover: true } : {}),
             ...(s.vaultSeq !== null ? { vaultSeq: s.vaultSeq } : {}),
             ...(sending ? { vaultOp: sending } : {}),
+            fileRun: s.fileRun,
           },
           reason === 'leave' || sending !== null,
         );
@@ -210,6 +212,8 @@ export function createSaveWriter(deps: SaveWriterDeps) {
           const applied = sending !== null && reply.body?.vaultOp?.id === sending.id;
           patchSaveSession({
             vaultSeq: asVaultSeq(reply.body?.vaultSeq) ?? s.vaultSeq,
+            // Замок чужого файла снимает первый престиж, а видит его сервер — по записанной партии (bigplan 77).
+            fileRun: row?.fileRun === undefined ? s.fileRun : asFileRun(row.fileRun),
             takeover: false,
             lastSavedAt: Date.now(),
             failingSince: null,

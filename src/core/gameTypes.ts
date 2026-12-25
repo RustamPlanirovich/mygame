@@ -631,6 +631,9 @@ export interface TradingOrder {
   placedAt: number;
   // When order expires
   expiresAt: number;
+  /** Уже выкуплено частями — на складе не хватало места (bigplan 77): итог называет ордер целиком. */
+  boughtAmount?: Decimal;
+  boughtCredits?: Decimal;
 }
 
 export interface GridCoord {
@@ -780,6 +783,8 @@ export interface PlatformStatus {
   missingInputs: ResourceType[];
   /** Топливо электростанций платформы: чем они живут и надолго ли его хватит. */
   fuel: PlatformFuel[];
+  /** Сколько платформа делает, ед./с, — до вычета того, что тратят её же здания; энергии здесь нет. */
+  made: Partial<Record<ResourceType, number>>;
   /** Состояние каждой занятой клетки — инспектор объясняет простой конкретного здания. */
   tileStates: Record<string, PlatformTileState>;
 }
@@ -792,6 +797,8 @@ export interface PlatformFuel {
   left: number | null;
   /** Станции живут на отсрочке, а не на топливе. */
   grace: boolean;
+  /** Насколько полон бак, 0..1: полный бак — не «мало топлива», даже если его хватает на девять минут. */
+  fill?: number;
 }
 
 export interface SpacePlatform {
@@ -940,6 +947,8 @@ export interface GalaxiesState {
   platforms: SpacePlatform[];
   // Auto-transport resources to main station?
   autoTransportEnabled: boolean;
+  /** Автовывоз возвращается с топливом для станций платформы. */
+  autoFuelEnabled: boolean;
   // Fuel resources for transport
   fuelReserve: Decimal;
   // Notifications
@@ -1472,7 +1481,8 @@ export interface GameState {
   buyBuilding: (buildingId: string) => void;
   sellResource: (type: TradeResourceType, amount: Decimal | number) => void;
   buyResource: (type: TradeResourceType, amount: Decimal | number) => void;
-  completeContract: (contractId: string) => void;
+  /** Сдать контракт или несколько разом; что получено — строкой, null — не сдан ни один. */
+  completeContract: (contractId: string | readonly string[]) => string | null;
   generateContract: () => void;
   placeTradingOrder: (resource: TradeResourceType, type: 'buy' | 'sell', targetPrice: Decimal, amount: Decimal) => void;
   cancelTradingOrder: (orderId: string) => void;
@@ -1498,11 +1508,14 @@ export interface GameState {
    */
   saveGame: (reason?: import('../features/savePolicy').SaveReason) => Promise<import('../features/savePolicy').SaveResult>;
   saveGameManual: (saveName: string) => Promise<{ ok: boolean; save?: any; error?: string }>;
-  getSavesList: () => Promise<{ ok: boolean; saves?: any[]; error?: string }>;
+  /** `ofSlot` — чьи сохранения, когда партия вкладки не открылась и слота у неё ещё нет. */
+  getSavesList: (ofSlot?: number | null) => Promise<{ ok: boolean; saves?: any[]; error?: string }>;
   /** Открыть копию. `accepted` — изменения сейфа биржи, с которыми игрок согласился. */
   loadGameFromSave: (
     saveId: number,
     accepted?: import('../features/savePolicy').VaultChange[],
+    /** Что открываем — подпись версии, в которую уйдёт прежняя партия. */
+    detail?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string; changes?: import('../features/savePolicy').VaultChange[] }>;
   deleteSave: (saveId: number) => Promise<{ ok: boolean; error?: string }>;
   /** Записывает текущее состояние поверх существующего слота (PUT /api/saves). */
@@ -1551,6 +1564,7 @@ export interface GameState {
   upgradePlatform: (platformId: string, upgradeType: 'defense' | 'mining' | 'storage') => void;
   removePlatform: (platformId: string) => void;
   toggleAutoTransport: () => void;
+  toggleAutoFuel: () => void;
   buyFuel: (amount: number) => void;
   setActivePlatform: (platformId: string | null) => void;
   // Fleet system actions
@@ -1627,6 +1641,8 @@ export interface GameState {
   unlockAllSections: () => void;
   /** Карта дня (Scens/19, этап 7): новый забег на общей раскладке дня. */
   startDailyRun: (day: string, seed: number) => void;
+  /** Новая игра сразу в песочнице: только в свежей игре, прежнее состояние стирается. */
+  startSandboxRun: () => void;
   /** Счёт отправлен — второй раз не отправлять. */
   markDailySubmitted: (score: number) => void;
   /** Вернуть сценарий тем, кто его закрыл. */
@@ -1663,7 +1679,8 @@ export interface GameState {
    * планета принимается с пятой главы и только открытая; иначе — место крушения.
    */
   performPrestige: (targetMapId?: import('./gameTypes.maps').MapId) => void;
-  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId) => void;
+  /** `levels` — сколько уровней за раз; купится столько, на сколько хватит очков. */
+  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId, levels?: number) => void;
   /** Купить квантовый чертёж за QP (Scens/18, §6). */
   buyBlueprint: (blueprintId: string) => void;
   toggleFastMode: () => void;
@@ -1676,6 +1693,8 @@ export interface GameState {
   // Repeatable research system (Phase 3 - infinitely.md)
   /** Внести часть цены следующего уровня; внесено всё — уровень поднимается этим же действием. */
   fundRepeatableResearch: (researchId: RepeatableResearchId, want: Partial<Record<RepeatableFundKey, Decimal>>) => void;
+  /** Поднять до `levels` уровней разом; каждый — на полную цену. */
+  raiseRepeatableResearch: (researchId: RepeatableResearchId, levels: number) => void;
   // Building evolution system (Phase 4 - infinitely.md)
   evolveBuildingAt: (coord: GridCoord) => void;
   // Procedural galaxies (Phase 5 - infinitely.md)
@@ -1707,6 +1726,9 @@ export interface GameState {
   // ФАЗА 5: Продвинутые настройки зданий
   updateTileSettings: (tileKey: string, updates: Partial<import('./gameTypes.buildings').TileBuildingSettings>) => void;
   setBuildingMode: (tileKey: string, mode: import('./gameTypes.buildings').BuildingMode) => void;
+  /** Режим сразу многим клеткам базы и раздача настроек одной клетки всем таким же зданиям (bigplan 77). */
+  setBuildingsMode: (tileKeys: string[], mode: import('./gameTypes.buildings').BuildingMode) => void;
+  copyTileSettings: (tileKey: string, part: import('./systems/bulkSettings').SettingsPart) => void;
   updateAutoSell: (tileKey: string, config: import('./gameTypes.buildings').AutoSellConfig) => void;
   /*
    * Правила автоматизации (bigplan 42). Заменили нерабочие «условия» Фазы 5.
@@ -1823,6 +1845,8 @@ export interface CaravanTrip {
 export interface IntergalacticLogisticsState {
   /** Нет — в этом забеге ещё ничего не отправляли. */
   lastTrip?: CaravanTrip;
+  /** Прошлые рейсы к другим получателям, новые впереди: «Повторить» помнит каждого. */
+  olderTrips?: CaravanTrip[];
   // Active caravans
   caravans: Caravan[];
   // Upgrades
@@ -2032,6 +2056,14 @@ export interface PrestigeUpgrade {
   unavailableReason?: string;
 }
 
+/** Стартовый подарок забега: валюты и — от «Квантовой Базы Знаний» — технологии первых трёх эр. */
+export interface RunStart {
+  credits: Decimal;
+  influence: Decimal;
+  researchPoints: Decimal;
+  technologies: boolean;
+}
+
 export interface PrestigeState {
   // Total lifetime quantum points earned
   lifetimeQuantumPoints: number;
@@ -2056,6 +2088,11 @@ export interface PrestigeState {
    * Обнуляется престижем; это и есть «прогресс забега», за который платит формула QP.
    */
   runPeakValuePerSec: Decimal;
+  /**
+   * Что забег получил в подарок на старте (core/systems/runStart.ts): в Quantum Points это не идёт. Нет у партий,
+   * начатых раньше, — там подарок считается по купленным улучшениям.
+   */
+  runStart?: RunStart;
   // Statistics from previous runs
   stats: {
     totalPlaytime: number; // seconds

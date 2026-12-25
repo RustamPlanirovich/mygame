@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ANALYTICS_CONFIG, type DataPoint } from '../core/gameTypes.analytics';
 import { D } from '../core/math/format';
-import { appendPoint, historyStats } from './analyticsHelpers';
+import { appendPoint, cashChange, historyStats } from './analyticsHelpers';
 
 const MIN = 60_000;
 const at = (minutesAgo: number, value: number): DataPoint => ({ timestamp: NOW - minutesAgo * MIN, value: String(value) });
@@ -28,5 +28,26 @@ describe('история производства', () => {
     expect(historyStats([], '24h', NOW)).toBeNull();
     expect(historyStats([at(300, 1)], '1h', NOW)).toBeNull();
     expect(historyStats([at(5, 1)], '24h', NOW)!.trendPercent).toBeNull();
+  });
+});
+
+describe('касса за час (bigplan 77)', () => {
+  const gained = (points: DataPoint[], cash: number) => {
+    const change = cashChange(points, D(cash), NOW);
+    return change && { delta: change.delta.toNumber(), period: change.period };
+  };
+
+  it('считает от точки часовой давности, а не от самой старой', () => {
+    expect(gained([at(300, 1), at(59, 1000), at(30, 5000)], 4000)).toEqual({ delta: 3000, period: 'час' });
+  });
+
+  it('истории меньше часа — говорит, за сколько минут', () => {
+    expect(gained([at(25, 1000), at(5, 1500)], 900)).toEqual({ delta: -100, period: '25 мин' });
+  });
+
+  it('истории почти нет или вся она вчерашняя — молчит', () => {
+    expect(gained([], 1000)).toBeNull();
+    expect(gained([at(5, 1000)], 1000)).toBeNull();
+    expect(gained([at(600, 1000)], 1000)).toBeNull();
   });
 });

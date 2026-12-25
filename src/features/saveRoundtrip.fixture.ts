@@ -208,7 +208,7 @@ export function fullGameState(now: number): LoadedGameState {
       orders: [
         full<TradingOrder>({
           id: 'o1', resource: 'ore', type: 'buy', targetPrice: D(2), amount: D(50), collateral: D(100),
-          placedAt: now - 1000, expiresAt: soon,
+          placedAt: now - 1000, expiresAt: soon, boughtAmount: D(7), boughtCredits: D(14),
         }),
       ],
     },
@@ -256,6 +256,7 @@ export function fullGameState(now: number): LoadedGameState {
       unlockedGalaxies: ['galaxy_1_nebula_beginning', 'galaxy_2_gas_giants'],
       platforms: [platform],
       autoTransportEnabled: true,
+      autoFuelEnabled: true,
       fuelReserve: D(77),
       notifications: [
         full<Notification>({
@@ -289,6 +290,7 @@ export function fullGameState(now: number): LoadedGameState {
     },
     intergalacticLogistics: {
       lastTrip: { fromId: 'main_base', toId: PLATFORM_ID, cargo: { gasoline: D(300) } },
+      olderTrips: [{ fromId: PLATFORM_ID, toId: 'main_base', cargo: { ore: D(12) } }],
       caravans: [
         full<Caravan>({
           id: 'cv1', fromId: PLATFORM_ID, toId: 'main_base', fromGalaxyId: 'galaxy_2_gas_giants',
@@ -343,6 +345,7 @@ export function fullGameState(now: number): LoadedGameState {
       upgrades: { quantum_production: 3 }, blueprints: ['steel_mill_mk2'], paidChapters: [1, 2, 3, 4],
       paidGalaxies: ['galaxy_2_gas_giants'],
       runPeakValuePerSec: D(44),
+      runStart: { credits: D(11_000), influence: D(500), researchPoints: D(1_000), technologies: true },
       stats: {
         totalPlaytime: 100, totalCreditsEarned: D(200), totalResearchPoints: D(300), maxBuildingsBuilt: 40,
         endingsAchieved: ['liberator'],
@@ -418,7 +421,7 @@ export function fullGameState(now: number): LoadedGameState {
     daily: { day: '2026-12-22', seed: 4242, startedAt: now - 1000, submittedScore: 17.5 },
     icarus: {
       said: { prologue_1: now - 100 },
-      log: [{ id: 'prologue_1', text: 'Кто здесь?', at: now - 100, speaker: 'ICARUS' }],
+      log: [{ id: 'prologue_1', text: 'Кто здесь?', at: now - 100, speaker: 'ICARUS', tile: '3,17' }],
       archive: ['frag_1'], verbosity: 'all', lastSpokeAt: now - 100,
     },
     npcTrader: {

@@ -10,6 +10,7 @@ import type { RosterProblem } from '../../../core/systems/buildingRoster';
 import { supplyAdvice } from '../../../core/systems/supplyAdvice';
 import { useGameStore } from '../../../features/gameStore';
 import { followIcarusLink } from '../../../features/icarusLinks';
+import { bringPowerTo } from '../../../features/powerCure';
 import { supplyLink } from '../../../features/supplyLinks';
 import { PlaceLink } from '../PlaceLink';
 
@@ -37,21 +38,47 @@ export function ProblemText({
   problem,
   onPlatform,
   withAdvice = false,
+  spot,
 }: {
   problem: RosterProblem;
   onPlatform: boolean;
   /** Сказать и что делать: в списке на это нет места, у самого здания — есть. */
   withAdvice?: boolean;
+  /** Само здание: к нему ведёт «поставить генератор». */
+  spot: { key: string; name: string };
 }) {
   switch (problem.kind) {
     case 'ruined':
       return <>жила выработана, остаётся разобрать</>;
     case 'unpowered':
       // У платформы сеть общая: дело не в расстоянии до генератора, а в нехватке.
-      if (onPlatform) return <>нет энергии</>;
+      if (onPlatform) {
+        return (
+          <>
+            нет энергии:{' '}
+            <PlaceLink target={{ to: 'catalog', category: 'energy' }} stayOnGrid>
+              Электростанции
+            </PlaceLink>
+          </>
+        );
+      }
       return (
         <>
-          вне энергосети: <PlaceLink target={{ to: 'building', buildingId: 'generator_mk1' }}>поставить генератор</PlaceLink>
+          вне энергосети:{' '}
+          <button
+            type="button"
+            className="place-link"
+            title="Карта подойдёт к зданию, генератор будет в руке"
+            onClick={() => bringPowerTo(spot.key, spot.name)}
+          >
+            поставить генератор<span aria-hidden="true"> ▸</span>
+          </button>
+        </>
+      );
+    case 'no_fuel':
+      return (
+        <>
+          нет топлива: <PlaceLink target={{ to: 'section', section: 'logistics' }}>Караваны</PlaceLink>
         </>
       );
     case 'no_deposit':

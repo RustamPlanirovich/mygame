@@ -6,12 +6,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type Decimal from 'break_eternity.js';
-import { getEffectiveDividendYield, useFinanceStore } from '../../../features/financeStore';
+import { extraIncomePerHour, getEffectiveDividendYield, incomeRoom, useFinanceStore } from '../../../features/financeStore';
 import { sellStockToCash } from '../../../features/moneyTransfer';
-import { DIVIDEND_PRINCIPAL_CAP, INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
+import { INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
 import { purchasePower, topUpPlan, topUpText } from '../../../core/systems/bankTopUp';
+import { idleMoneyText } from '../../../core/systems/incomeCap';
 import { dividendHourlyRate } from '../../../core/systems/investmentIncome';
-import { amountFromText, amountToText, snapToAll } from '../../../core/math/amountDraft';
+import { amountFromText, amountProblem, amountToText, snapToAll } from '../../../core/math/amountDraft';
 import { formatNumber, D } from '../../../core/math/format';
 import { getStockSectorName, getVolatilityName, FINANCE_CONFIG } from '../../../core/gameTypes.finance';
 import type { Stock, StockSector } from '../../../core/gameTypes.finance';
@@ -55,17 +56,24 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
   const sellShares = snapToAll(amountFromText(sellText), own);
   const proceeds = sellShares.mul(price).mul(1 - FEE);
   const waiting = pricesLive ? null : 'Ждём цены с сервера.';
+  // Дивиденды — то, ради чего бумагу держат, а форма о них молчала (bigplan 77).
+  const invested = buyShares.mul(price);
+  const extra = buyShares.gt(0) ? extraIncomePerHour({ kind: 'stock', id: stock.id }, invested) : D(0);
+  const pays = dividendHourlyRate(getEffectiveDividendYield(stock)) > 0;
+  const incomeText = pays
+    ? [extra.gt(0) && `Дивиденды ≈ +${formatNumber(extra)} ₡/ч.`, idleMoneyText(invested, extra, incomeRoom('stock'))].filter(Boolean).join(' ')
+    : 'Дивидендов у этой бумаги сейчас нет.';
 
   const buyReason =
     waiting ??
-    (buyShares.lte(0) ? 'Укажите, сколько акций.'
+    (buyShares.lte(0) ? amountProblem(buyText, 'Укажите, сколько акций.')
     : buyShares.mul(price).gt(dayLeft) ? `Дневной предел: сегодня ещё на ${formatNumber(dayLeft)} ₡.`
     : cost.gt(power) ? `На счёте и в кассе ${formatNumber(power)} ₡.`
     : null);
   const sellReason =
     waiting ??
     (own.lte(0) ? 'У вас нет этих акций.'
-    : sellShares.lte(0) ? 'Укажите, сколько акций.'
+    : sellShares.lte(0) ? amountProblem(sellText, 'Укажите, сколько акций.')
     : sellShares.gt(own) ? `У вас ${formatNumber(own)} шт.`
     : null);
 
@@ -79,7 +87,10 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
     const result = sellStockToCash(stock.id, sellShares);
     if (!result.ok) return notify.error(result.error);
     setSellText('');
-    notify.success(`Продано: ${stock.symbol}. В кассу базы: ${formatNumber(result.received)} ₡`);
+    // Об убытке говорим здесь же: у фондов это было, а акции молчали (bigplan 77).
+    const { received, profit: earned } = result;
+    const tail = earned.abs().lt(0.01) ? '' : `, ${earned.gt(0) ? 'прибыль' : 'убыток'} ${formatNumber(earned.abs())} ₡`;
+    notify.success(`Продано: ${stock.symbol}. В кассу базы: ${formatNumber(received)} ₡${tail}`);
   };
 
   const field = 'hud-touch w-full min-w-0 px-2 py-1.5 font-mono text-sm tabular-nums';
@@ -123,7 +134,7 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
           </div>
           {buyShares.gt(0) && (
             <p className="text-xs text-content-muted">
-              {topUpText(topUpPlan(cost, D(account), cash))} С комиссией {(FEE * 100).toFixed(1)} %.
+              {topUpText(topUpPlan(cost, D(account), cash))} С комиссией {(FEE * 100).toFixed(1)} %. {incomeText}
             </p>
           )}
           <ActionButton block tone="primary" reason={buyReason} onClick={buy}>
@@ -146,8 +157,7 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
       </div>
       <p className="text-xs text-content-muted">
         <IconText>{stock.description}</IconText> Изменчивость цены: {getVolatilityName(stock.volatility).toLowerCase()}. Сегодня можно
-        купить ещё на {formatNumber(dayLeft)} ₡. Дивиденды — раз в {INCOME_PAYOUT_MINUTES.get()} мин с первых{' '}
-        {formatNumber(D(DIVIDEND_PRINCIPAL_CAP.get()))} ₡ акций.
+        купить ещё на {formatNumber(dayLeft)} ₡. Дивиденды приходят на счёт раз в {INCOME_PAYOUT_MINUTES.get()} мин.
       </p>
     </section>
   );

@@ -9,7 +9,7 @@ import { useHudTheme } from './hooks/useHudTheme';
 import type { AdminRole } from './utils/adminApi';
 import { clearResetTokenFromLocation, readResetTokenFromLocation } from './utils/authApi';
 import { cleanupLegacyLocalStorage } from './utils/cleanupLocalStorage';
-import { getCurrentSession, isAuthenticated, SESSION_UNREACHABLE } from './utils/settingsApi';
+import { getCurrentSession, isAuthenticated, rememberSignedEmail, SESSION_UNREACHABLE } from './utils/settingsApi';
 
 /*
  * ВХОД И ЭКРАНЫ ДО ИГРЫ. Сама игра — в GameApp, отдельным файлом (аудит 12.2026, п. 83).
@@ -33,6 +33,8 @@ function App() {
    */
   const [authStatus, setAuthStatus] = useState<'checking' | 'offline' | 'done'>('checking');
   const [authBusy, setAuthBusy] = useState(false);
+  /** Вход был и кончился сам: голая форма с «Начать новую игру» выглядела так, будто партии больше нет (bigplan 77). */
+  const [expired, setExpired] = useState(false);
   /*
    * Ссылка сброса пароля (`/#reset=…`, bigplan 55). Форма нового пароля показывается и
    * поверх уже вошедшего игрока: ссылку могли открыть в браузере, где вход ещё жив (или чужой).
@@ -73,6 +75,7 @@ function App() {
       if (session.ok && session.user) {
         // Чья это вкладка — до загрузки сейва: по нему отбираются локальные снимки.
         setSaveUser(session.user.id);
+        rememberSignedEmail(session.user.email);
         // role приходит из /api/auth/session и решает, показывать ли вход в админку.
         setUser({
           id: session.user.id,
@@ -82,6 +85,7 @@ function App() {
       } else {
         // Токен недействителен, он уже был удален в getCurrentSession
         setUser(null);
+        setExpired(true);
       }
     }
     setAuthStatus('done');
@@ -91,7 +95,10 @@ function App() {
     void checkAuth();
   }, [checkAuth]);
 
-  const signedOut = useCallback(() => setUser(null), []);
+  const signedOut = useCallback(() => {
+    setUser(null);
+    setExpired(true);
+  }, []);
   const { Game, failed, busy, retry } = useGameModule(user !== null);
 
   /** Экран вместо игры (или поверх неё). null — на экране игра. */
@@ -100,7 +107,7 @@ function App() {
     if (resetToken) return <AuthForm resetToken={resetToken} onLeaveReset={leaveReset} />;
 
     if (!user) {
-      if (authStatus === 'done') return <AuthForm />;
+      if (authStatus === 'done') return <AuthForm expired={expired} />;
       if (authStatus === 'offline') {
         return (
           <BootScreen

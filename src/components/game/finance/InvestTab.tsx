@@ -6,9 +6,12 @@
  */
 import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
-import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
+import { incomeRoom, incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { useUiStore, type InvestTabId } from '../../../features/uiStore';
+import { INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
 import { D, formatNumber } from '../../../core/math/format';
+import { usedText } from '../../../core/systems/incomeCap';
+import { OFFLINE_MAX_SECONDS } from '../../../core/systems/offlineProgress';
 import { Alert, Tabs, type TabItem } from '../../ui';
 import { FundList } from './FundList';
 import { StockMarket } from './StockMarket';
@@ -27,6 +30,7 @@ function InvestTabImpl({ cash }: { cash: Decimal }) {
   useFinanceStore((s) => s.incomeAccrual);
   useFinanceStore((s) => s.netWorth);
   const income = incomeSummary();
+  const room = incomeRoom(tab === 'stocks' ? 'stock' : 'fund');
   const hasAny = positions.length > 0 || funds.length > 0;
   const profit = sumOf([...positions, ...funds].map((item) => item.unrealizedPnL));
 
@@ -39,9 +43,9 @@ function InvestTabImpl({ cash }: { cash: Decimal }) {
     <div className="space-y-3">
       {hasAny ? (
         <p className="text-xs text-content-muted">
-          Накоплено <span className="font-mono tabular-nums text-accent">{formatNumber(income.pending)}</span> ₡ · выплата на
-          счёт через <span className="font-mono tabular-nums">{income.minutesToPayout}</span> мин ·{' '}
-          {profit.lt(0) ? 'убыток' : 'прибыль'} на цене{' '}
+          Накоплено <span className="font-mono tabular-nums text-accent">{formatNumber(income.pending)}</span> ₡ · выплата
+          через <span className="font-mono tabular-nums">{income.minutesToPayout}</span> мин ·{' '}
+          {profit.lt(0) ? 'убыток' : 'прибыль'}{' '}
           <span className={`font-mono tabular-nums ${profit.lt(0) ? 'text-danger' : 'text-accent'}`}>{formatNumber(profit.abs())}</span> ₡
         </p>
       ) : (
@@ -54,6 +58,11 @@ function InvestTabImpl({ cash }: { cash: Decimal }) {
       )}
       {!pricesLive && <Alert tone="warning">Ждём цены с сервера: купить и продать пока нельзя.</Alert>}
       <Tabs items={tabs} value={tab} onChange={setTab} />
+      {/* Предел стоял последней строкой под пятью фондами, а о ночи не говорилось вовсе (bigplan 77). */}
+      <p className="text-xs text-content-secondary">
+        Доход — с первых {formatNumber(room.cap)} ₡{tab === 'stocks' ? ' акций' : ' на все фонды'} · {usedText(room)}. Пока игра
+        закрыта — не больше чем за {INCOME_PAYOUT_MINUTES.get()} мин, у вклада — за {Math.floor(OFFLINE_MAX_SECONDS / 3600)} ч.
+      </p>
       {tab === 'stocks' ? <StockMarket cash={cash} /> : <FundList cash={cash} />}
     </div>
   );
