@@ -42,7 +42,7 @@ function Attention({ attention, isAdmin }: { attention: Overview['attention']; i
         {/* Модератору эти вкладки закрыты: вести его туда незачем. */}
         {isAdmin && left !== null && (
           <Row tone={left <= LOW_BUDGET ? 'font-semibold text-warning' : calm} onOpen={() => setAdminTab('ai')}>
-            Нейросеть: запас на сегодня {left} %
+            Нейросеть: запас на сегодня {left}{'\u00a0'}%
           </Row>
         )}
         {isAdmin && (

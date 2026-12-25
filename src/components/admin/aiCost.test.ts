@@ -20,6 +20,6 @@ describe('стоимость персонажей', () => {
     const line = costLine({ today: usage(864_000), month: usage(2_000_000), dailyTokens: 900_000 }, null);
     expect(line).toContain('864\u00a0000 токенов');
     expect(line).not.toContain('$');
-    expect(costLine({ today: usage(864_000), month: usage(2_000_000), dailyTokens: 900_000 }, 1)).toContain('запас на сегодня 4 %');
+    expect(costLine({ today: usage(864_000), month: usage(2_000_000), dailyTokens: 900_000 }, 1)).toContain('запас на сегодня 4\u00a0%');
   });
 });

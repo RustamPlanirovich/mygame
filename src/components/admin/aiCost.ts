@@ -19,5 +19,5 @@ export function moneyText(tokens: number, pricePerMillion: number): string {
 /** «Сегодня: ~0,04 $ · 30 дней: ~1,10 $ · запас на сегодня 4 %». Без цены — токенами. */
 export function costLine(usage: { today: AiUsage; month: AiUsage; dailyTokens: number }, pricePerMillion: number | null): string {
   const spent = ({ tokens }: AiUsage) => (pricePerMillion === null ? `${formatInt(tokens)} токенов` : moneyText(tokens, pricePerMillion));
-  return `Сегодня: ${spent(usage.today)} · 30 дней: ${spent(usage.month)} · запас на сегодня ${budgetLeft(usage.today.tokens, usage.dailyTokens)} %`;
+  return `Сегодня: ${spent(usage.today)} · 30 дней: ${spent(usage.month)} · запас на сегодня ${budgetLeft(usage.today.tokens, usage.dailyTokens)}\u00a0%`;
 }
