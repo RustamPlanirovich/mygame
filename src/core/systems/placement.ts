@@ -12,7 +12,7 @@
 import type Decimal from 'break_eternity.js';
 import type { Building, DepositType, GridCoord, GridState, ResourceType } from '../gameTypes';
 import { depositLabel, resourceLabel } from '../i18n/label';
-import { formatNumber } from '../math/format';
+import { formatPrice } from '../math/format';
 import { gridRefusal } from './defensePlacement';
 import { isDepositExhausted, requiredDepositForBuilding } from './deposits';
 
@@ -49,13 +49,16 @@ export function shortageOf(
   return { missing, tooSmall, missingCredits: creditCost.sub(credits) };
 }
 
+/** Вверх до целого: столько и покупают, и в цели написано то же число (bigplan 77). */
+const lackText = (n: Decimal): string => formatPrice(n.ceil());
+
 const listAmounts = (amounts: Amounts) =>
-  (Object.entries(amounts) as Array<[ResourceType, Decimal]>).map(([res, n]) => `${resourceLabel(res)} ${formatNumber(n)}`);
+  (Object.entries(amounts) as Array<[ResourceType, Decimal]>).map(([res, n]) => `${resourceLabel(res)} ${lackText(n)}`);
 
 /** Нехватка одной строкой для каталога: «Руда 30, 200 ₡»; '' — хватает всего. */
 export function shortageLine({ missing, missingCredits }: Shortage): string {
   const parts = listAmounts(missing);
-  if (missingCredits?.gt(0)) parts.push(`${formatNumber(missingCredits)} ₡`);
+  if (missingCredits?.gt(0)) parts.push(`${lackText(missingCredits)} ₡`);
   return parts.join(', ');
 }
 
@@ -65,13 +68,13 @@ export function describeShortage({ missing, tooSmall = {}, missingCredits }: Sho
   for (const [res, { need, cap }] of Object.entries(tooSmall) as Array<[ResourceType, { need: Decimal; cap: Decimal }]>) {
     out.push(
       res === 'energy'
-        ? `Накопитель мал: нужно ${formatNumber(need)} энергии, а помещается ${formatNumber(cap)}. Сначала поставьте конденсатор.`
-        : `Склад мал: «${resourceLabel(res)}» — нужно ${formatNumber(need)}, а помещается ${formatNumber(cap)}. Сначала постройте склад.`,
+        ? `Накопитель мал: нужно ${formatPrice(need)} энергии, а помещается ${formatPrice(cap)}. Сначала поставьте конденсатор.`
+        : `Склад мал: «${resourceLabel(res)}» — нужно ${formatPrice(need)}, а помещается ${formatPrice(cap)}. Сначала постройте склад.`,
     );
   }
   const waiting = listAmounts(Object.fromEntries(Object.entries(missing).filter(([res]) => !(res in tooSmall))));
   if (waiting.length > 0) out.push(`Не хватает на складе базы: ${waiting.join(', ')}.`);
-  if (missingCredits?.gt(0)) out.push(`Не хватает кредитов: ${formatNumber(missingCredits)} ₡.`);
+  if (missingCredits?.gt(0)) out.push(`Не хватает кредитов: ${lackText(missingCredits)} ₡.`);
   return out;
 }
 

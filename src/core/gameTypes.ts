@@ -1319,7 +1319,7 @@ export interface SignalInterceptionState {
 }
 
 /** Сортировка списка зданий в панели строительства. */
-export type BuildPanelSort = 'name' | 'cost' | 'placed';
+export type BuildPanelSort = 'name' | 'cost' | 'placed' | 'payback';
 
 /**
  * Вкладка-категория панели строительства (Scens/17, §3.9). `all` — весь каталог одним

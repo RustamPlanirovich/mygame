@@ -8,7 +8,7 @@
 import type Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
 import { resourceLabel } from '../i18n/label';
-import { formatNumber, formatTime } from '../math/format';
+import { formatPrice, formatTime } from '../math/format';
 import { shortageLine, type Shortage } from './placement';
 
 const entriesOf = <T>(map: Partial<Record<ResourceType, T>> | undefined): Array<[ResourceType, T]> =>
@@ -35,7 +35,7 @@ export function shortageNote(shortage: Shortage, rateOf: (resource: ResourceType
   const [small] = entriesOf(shortage.tooSmall);
   if (small) {
     const [res, { cap }] = small;
-    return `${line} — ${res === 'energy' ? 'накопитель' : `склад под «${resourceLabel(res)}»`} вмещает ${formatNumber(cap)}`;
+    return `${line} — ${res === 'energy' ? 'накопитель' : `склад под «${resourceLabel(res)}»`} вмещает ${formatPrice(cap)}`;
   }
   const wait = line ? secondsToAfford(shortage, rateOf) : null;
   return wait === null ? line : `${line} — через ${formatTime(wait)}`;

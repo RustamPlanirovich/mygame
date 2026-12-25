@@ -14,7 +14,8 @@
 
 import type Decimal from 'break_eternity.js';
 import type { Building, DepositType, ResourceType, TechnologyId } from '../gameTypes';
-import { isBuildingUnlocked, TECHNOLOGIES } from '../constants/technologies';
+import { isBuildingUnlocked } from '../constants/technologies';
+import { resourceLabel } from '../i18n/label';
 import { requiredDepositForBuilding } from '../systems/deposits';
 
 /** Цель списка: либо ресурс, который нужно получить, либо конкретное здание. */
@@ -24,10 +25,10 @@ export interface ChainTarget {
 }
 
 export interface ChainSuggestion {
-  /** В списке это будет пункт-здание: строят именно здания. */
-  kind: 'building';
+  /** Здания строят, а `resource` — достают: его добытчик поставить здесь некуда (bigplan 77). */
+  kind: 'building' | 'resource';
   refId: string;
-  /** Название здания из каталога — подписи в JSX берём отсюда, а не из id. */
+  /** Название здания или ресурса — подписи в JSX берём отсюда, а не из id. */
   label: string;
   /** Сколько таких зданий уже стоит: подсказка «это у тебя есть» и причина не отмечать пункт. */
   built: number;
@@ -35,13 +36,22 @@ export interface ChainSuggestion {
   depth: number;
   /** Ресурс, из-за которого здание попало в список (для подписи «даёт сталь»). */
   producesFor: string | null;
-  /** Здание закрыто технологией — построить его нельзя, пока не исследовано. */
+  /** Здание закрыто — построить его нельзя, пока не откроется. */
   locked: boolean;
+  /** Каким зданиям списка нужен этот ресурс; у зданий пусто. */
+  usedBy: string[];
 }
 
 export interface ChainOptions {
   /** Разблокированные технологии из `state.research.technologies`. */
   unlockedTech?: Record<TechnologyId, boolean>;
+  /** Открыто ли здание со всеми замками — чертежом, культурой, главой; вместо `unlockedTech`. */
+  isOpen?: (building: Building) => boolean;
+  /**
+   * Встанет ли здание на базе. Шахта без свободной жилы стояла в списке отмеченной, и советовали строить то, чего
+   * построить нельзя (bigplan 77). Стоящее уже встало: его не спрашиваем.
+   */
+  canPlace?: (building: Building) => boolean;
   /** Насколько глубоко разворачивать цепочку. */
   maxDepth?: number;
   /** Ограничение на размер результата — панель 400px шириной, а bulk-запрос тоже не бесконечный. */
@@ -87,6 +97,12 @@ export function buildingInputs(building: Building): string[] {
   return out;
 }
 
+/** Стоящему заводу материалы на постройку уже не нужны; цели — нужны и тогда: хотят ещё один такой. */
+const neededBy = (building: Building, isTarget: boolean): string[] =>
+  building.count === 0 || isTarget
+    ? buildingInputs(building)
+    : buildingInputs(building).filter((resource) => building.consumption?.[resource as ResourceType]?.gt(0));
+
 /** Все здания, производящие ресурс. Порядок — как в каталоге. */
 export function producersOf(resource: string, buildings: Building[]): Building[] {
   if (IGNORED_RESOURCES.has(resource)) return [];
@@ -105,8 +121,9 @@ export function rankProducers(
   resource: string,
   buildings: Building[],
   unlockedTech?: Record<TechnologyId, boolean>,
+  isOpen?: (building: Building) => boolean,
 ): Building[] {
-  const unlocked = (b: Building) => (unlockedTech ? isBuildingUnlocked(b.id, unlockedTech) : true);
+  const unlocked = isOpen ?? ((b: Building) => (unlockedTech ? isBuildingUnlocked(b.id, unlockedTech) : true));
 
   return producersOf(resource, buildings).sort((a, b) => {
     const byUnlocked = Number(unlocked(b)) - Number(unlocked(a));
@@ -140,8 +157,7 @@ export function pickProducer(
  *     нужна для зданий, которые сами стоят в цепочке стали, и наивный обход не завершился бы;
  *   - maxDepth/maxItems — потолок на случай новых длинных цепочек в данных.
  *
- * Порядок результата — от самого глубокого к цели: чек-лист выполняется снизу вверх (сначала
- * добыча, потом переработка), и именно в этом порядке пункты попадают в список.
+ * Порядок результата — `inBuildOrder`: чек-лист выполняют сверху вниз.
  */
 export function suggestChain(
   target: ChainTarget,
@@ -150,31 +166,38 @@ export function suggestChain(
 ): ChainSuggestion[] {
   const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
   const maxItems = options.maxItems ?? DEFAULT_MAX_ITEMS;
-  const { unlockedTech } = options;
+  const { unlockedTech, canPlace } = options;
+  const isOpen = options.isOpen ?? ((b: Building) => (unlockedTech ? isBuildingUnlocked(b.id, unlockedTech) : true));
+  const canStand = (b: Building) => b.count > 0 || !canPlace || canPlace(b);
 
   const byId = new Map(buildings.map((b) => [b.id, b]));
   const seenResources = new Set<string>();
-  const seenBuildings = new Set<string>();
   const found: ChainSuggestion[] = [];
+  /** Какой пункт даёт ресурс: и завод, и «достать». */
+  const sourceOf = new Map<string, ChainSuggestion>();
   /** Очередь «ресурс, который надо чем-то производить» + глубина. */
   const queue: Array<{ resource: string; depth: number }> = [];
 
   const add = (building: Building, depth: number, producesFor: string | null) => {
-    if (seenBuildings.has(building.id) || found.length >= maxItems) return;
-    seenBuildings.add(building.id);
-    found.push({
+    const known = found.find((item) => item.refId === building.id);
+    if (known || found.length >= maxItems) return known;
+    const item: ChainSuggestion = {
       kind: 'building',
       refId: building.id,
       label: building.name,
       built: building.count,
       depth,
       producesFor,
-      locked: unlockedTech ? !isBuildingUnlocked(building.id, unlockedTech) : false,
-    });
-    if (depth >= maxDepth) return;
-    for (const input of buildingInputs(building)) {
-      if (!seenResources.has(input)) queue.push({ resource: input, depth: depth + 1 });
+      locked: !isOpen(building),
+      usedBy: [],
+    };
+    found.push(item);
+    if (depth < maxDepth) {
+      for (const input of neededBy(building, depth === 0)) {
+        if (!seenResources.has(input)) queue.push({ resource: input, depth: depth + 1 });
+      }
     }
+    return item;
   };
 
   if (target.kind === 'building') {
@@ -191,19 +214,75 @@ export function suggestChain(
     if (seenResources.has(resource) || depth > maxDepth) continue;
     seenResources.add(resource);
 
-    const producer = pickProducer(resource, buildings, unlockedTech);
-    // Ресурс без производителя — это либо сырьё с месторождений, либо покупка на бирже.
-    // Пункта «построить» для него нет, и выдумывать его нельзя.
-    if (!producer) continue;
+    const ranked = rankProducers(resource, buildings, unlockedTech, isOpen);
+    // Ресурс без производителя — это сырьё, которого не делает ни одно здание: выдумывать пункт нельзя.
+    if (ranked.length === 0) continue;
 
-    add(producer, depth, resource);
+    const producer = ranked.find(canStand);
+    let source: ChainSuggestion | undefined;
+    if (producer) source = add(producer, depth, resource);
+    else {
+      source = { kind: 'resource', refId: resource, label: resourceLabel(resource), built: 0, depth, producesFor: null, locked: false, usedBy: [] };
+      found.push(source);
+    }
+    if (source) sourceOf.set(resource, source);
   }
 
-  // Стабильная сортировка: глубже — раньше, внутри уровня сохраняется порядок обхода.
-  return found
-    .map((item, index) => ({ item, index }))
-    .sort((a, b) => b.item.depth - a.item.depth || a.index - b.index)
-    .map(({ item }) => item);
+  return inBuildOrder(found, sourceOf, byId);
+}
+
+/**
+ * Порядок стройки: здание — после всех, кто снабжает его в работе. Сортировка по глубине ставила Завод Экранов раньше
+ * Завода Полупроводников: до обоих два шага, если считать кратчайшей дорогой, а экранам нужны полупроводники (bigplan 77).
+ *
+ * То, из чего здание строят, тоже встаёт раньше, но здесь круги настоящие — сталь нужна заводам, которые делают сталь,
+ * — и круг рвётся на цене постройки: её можно купить один раз, а вход нужен всегда. Равные идут от сырья к цели.
+ * Покупка — прямо перед тем, кому нужна: купленный в начале списка хром лежал бы без дела.
+ */
+function inBuildOrder(
+  found: readonly ChainSuggestion[],
+  sourceOf: ReadonlyMap<string, ChainSuggestion>,
+  byId: ReadonlyMap<string, Building>,
+): ChainSuggestion[] {
+  const waiting = found
+    .filter((item) => item.kind === 'building')
+    .map((item) => {
+      const building = byId.get(item.refId)!;
+      const inputs = new Set<ChainSuggestion>();
+      const price = new Set<ChainSuggestion>();
+      for (const resource of neededBy(building, item.depth === 0)) {
+        const source = sourceOf.get(resource);
+        if (!source || source === item) continue;
+        (building.consumption?.[resource as ResourceType]?.gt(0) ? inputs : price).add(source);
+        if (source.kind === 'resource') source.usedBy.push(item.refId);
+      }
+      return { item, inputs, price };
+    });
+  const placed = new Set<ChainSuggestion>(found.filter((item) => item.kind === 'resource'));
+  const missing = (list: ReadonlySet<ChainSuggestion>) => [...list].filter((source) => !placed.has(source)).length;
+
+  const order: ChainSuggestion[] = [];
+  const bought = new Set<ChainSuggestion>();
+  while (waiting.length > 0) {
+    // Пунктов не больше сорока: перебор проще очереди с приоритетами.
+    const next = waiting.reduce((best, one) => {
+      const diff =
+        missing(best.inputs) - missing(one.inputs) ||
+        missing(best.price) - missing(one.price) ||
+        one.item.depth - best.item.depth;
+      return diff > 0 ? one : best;
+    });
+    waiting.splice(waiting.indexOf(next), 1);
+    for (const source of [...next.inputs, ...next.price]) {
+      if (source.kind !== 'resource' || bought.has(source)) continue;
+      bought.add(source);
+      order.push(source);
+    }
+    placed.add(next.item);
+    order.push(next.item);
+  }
+  // Цель — ресурс, который здесь не делают: покупать его некому, кроме самого списка.
+  return [...order, ...found.filter((item) => item.kind === 'resource' && !bought.has(item))];
 }
 
 /* ───────────────────────── Расшифровка пункта: «что нужно» ─────────────────────────
@@ -223,12 +302,8 @@ export interface RequirementBuilding {
   label: string;
   /** Сколько таких уже стоит. */
   built: number;
-  /** Технология, без которой здание не построить; null — открыто. */
-  lockedBy: TechnologyId | null;
   /** Жила под зданием, если это добытчик (bigplan 38), иначе null. */
   deposit: DepositType | null;
-  /** Жила нужна, но на текущей карте её нет — построить можно будет только на другой. */
-  depositAbsent: boolean;
 }
 
 /** Ресурс в строке «Нужно добыть/произвести». */
@@ -239,8 +314,8 @@ export interface RequirementInput {
   /** Сколько нужно на постройку СЛЕДУЮЩЕГО такого здания; null — в цене его нет. */
   toBuild: Decimal | null;
   /**
-   * Делает ли его хоть одно здание каталога. Нет — подплан по клику ответит «только биржа»,
-   * и лучше сказать это сразу, чем обещать цепочку, которой нет.
+   * Сделает ли его хоть одно здание здесь. Нет — подплан по клику ответит «купить», и лучше сказать
+   * это сразу, чем обещать цепочку, которой нет.
    */
   producible: boolean;
 }
@@ -264,13 +339,9 @@ export interface Requirements {
   credits: Decimal | null;
 }
 
-export interface RequirementOptions {
-  /** Разблокированные технологии; без них здания считаются открытыми (как в suggestChain). */
-  unlockedTech?: Record<TechnologyId, boolean>;
+export interface RequirementOptions extends Pick<ChainOptions, 'unlockedTech' | 'isOpen' | 'canPlace'> {
   /** Сколько производителей перечислить. Больше трёх в панель 400px не читается. */
   maxProducers?: number;
-  /** Жилы, которых нет на текущей карте (absentOnGrid). */
-  absentDeposits?: readonly DepositType[];
   /**
    * Цена следующего здания. Передаётся снаружи, потому что настоящая цена живёт в gameStore
    * (calculateCost: рост по costFactor плюс множитель политик), а показанная и списанная цены
@@ -292,33 +363,12 @@ function defaultCostOf(building: Building): Partial<Record<ResourceType, Decimal
   return cost;
 }
 
-/**
- * Технология, которая держит здание закрытым. Именно «первая НЕисследованная» из упоминающих
- * его, а не просто первая упоминающая (getTechnologyForBuilding): если здание открывают две
- * технологии и одна уже есть, подпись «нужна технология» должна назвать недостающую.
- */
-function lockingTechnology(
-  buildingId: string,
-  unlockedTech: Record<TechnologyId, boolean> | undefined,
-): TechnologyId | null {
-  if (!unlockedTech) return null;
-  for (const tech of Object.values(TECHNOLOGIES)) {
-    if (tech.unlocks.buildings?.includes(buildingId) && !unlockedTech[tech.id]) return tech.id;
-  }
-  return null;
-}
-
-function describeBuilding(building: Building, options: RequirementOptions): RequirementBuilding {
-  const deposit = requiredDepositForBuilding(building.id);
-  return {
-    refId: building.id,
-    label: building.name,
-    built: building.count,
-    lockedBy: lockingTechnology(building.id, options.unlockedTech),
-    deposit,
-    depositAbsent: deposit !== null && (options.absentDeposits?.includes(deposit) ?? false),
-  };
-}
+const describeBuilding = (building: Building): RequirementBuilding => ({
+  refId: building.id,
+  label: building.name,
+  built: building.count,
+  deposit: requiredDepositForBuilding(building.id),
+});
 
 /** Положительное количество или null — «ноль в данных» и «нет в данных» для игрока одно и то же. */
 function positive(amount: Decimal | undefined): Decimal | null {
@@ -331,7 +381,7 @@ function positive(amount: Decimal | undefined): Decimal | null {
  */
 function describeInputs(
   building: Building,
-  buildings: Building[],
+  makers: readonly Building[],
   costOf: (building: Building) => Partial<Record<ResourceType, Decimal>>,
 ): Pick<Requirements, 'inputs' | 'energy'> {
   const cost = costOf(building);
@@ -339,7 +389,7 @@ function describeInputs(
     resource,
     perSecond: positive(building.consumption?.[resource as ResourceType]),
     toBuild: positive(cost[resource as ResourceType]),
-    producible: producersOf(resource, buildings).length > 0,
+    producible: makers.some((b) => producesResource(b, resource)),
   }));
 
   // Пассивное потребление (energyConsumption) и расход в рецепте — для игрока одна и та же «энергия в работе».
@@ -360,8 +410,8 @@ function describeInputs(
  * оно само. null — цель неизвестна каталогу (пункт из старой версии, здание убрали) или это
  * энергия, которая сюда не относится.
  *
- * Ресурс без производителя даёт пустой `build`: это честный ответ «зданиями не делается»,
- * и UI говорит его словами, а не молчит.
+ * Ресурс, которого здесь не сделать, даёт пустой `build`: это честный ответ «купите», и UI говорит его
+ * словами, а не молчит.
  */
 export function explainRequirements(
   target: ChainTarget,
@@ -370,6 +420,7 @@ export function explainRequirements(
 ): Requirements | null {
   const maxProducers = Math.max(1, options.maxProducers ?? DEFAULT_MAX_PRODUCERS);
   const costOf = options.costOf ?? defaultCostOf;
+  const makers = options.canPlace ? buildings.filter((b) => b.count > 0 || options.canPlace!(b)) : buildings;
 
   let ranked: Building[];
   if (target.kind === 'building') {
@@ -378,14 +429,14 @@ export function explainRequirements(
     ranked = [building];
   } else {
     if (IGNORED_RESOURCES.has(target.refId)) return null;
-    ranked = rankProducers(target.refId, buildings, options.unlockedTech);
+    ranked = rankProducers(target.refId, makers, options.unlockedTech, options.isOpen);
   }
 
   const shown = ranked.slice(0, maxProducers);
-  const build = shown.map((b) => describeBuilding(b, options));
+  const build = shown.map(describeBuilding);
   const primary = shown[0];
   const { inputs, energy } = primary
-    ? describeInputs(primary, buildings, costOf)
+    ? describeInputs(primary, makers, costOf)
     : { inputs: [], energy: null };
 
   return {

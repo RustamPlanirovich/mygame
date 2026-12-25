@@ -10,6 +10,7 @@ import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
 import { ICARUS_LINES } from './lines';
 import { obsoleteLines } from './icarus';
+import { buildingCategory } from '../constants/buildCategories';
 import { isBuildCategoryOpen, isSectionOpen } from '../constants/chapters';
 import { availableScenarioSteps } from '../constants/scenario';
 import { icarusLineLink } from '../../features/icarusLinks';
@@ -173,8 +174,9 @@ describe('реплика не зовёт туда, чего ещё нет', () =
         spoken.add(l.id);
         const section = target.kind === 'icarus' ? 'demons' : target.section;
         expect(isSectionOpen(section, 0, S().scenario), `${step.id}: ${l.id} → ${section}`).toBe(true);
-        if (target.kind === 'section' && target.buildCategory) {
-          expect(isBuildCategoryOpen(target.buildCategory, 0, S().scenario), `${step.id}: ${l.id}`).toBe(true);
+        const building = target.kind === 'section' ? S().buildings.find((b) => b.id === target.buildingId) : undefined;
+        if (building) {
+          expect(isBuildCategoryOpen(buildingCategory(building), 0, S().scenario), `${step.id}: ${l.id}`).toBe(true);
         }
       }
     }

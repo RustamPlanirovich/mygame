@@ -3139,7 +3139,7 @@ const decUiPrefs = (raw: unknown): import('../core/gameTypes').UiPrefsState | un
       onlyAffordable: bool(panel.onlyAffordable, false),
       onlyUnlocked: bool(panel.onlyUnlocked, true),
       sortBy:
-        sortBy === 'cost' || sortBy === 'placed' || sortBy === 'name'
+        sortBy === 'cost' || sortBy === 'placed' || sortBy === 'payback' || sortBy === 'name'
           ? (sortBy as import('../core/gameTypes').BuildPanelSort)
           : 'name',
       category: (BUILD_PANEL_CATEGORIES as readonly string[]).includes(category)

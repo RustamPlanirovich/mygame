@@ -1,5 +1,5 @@
 import type { BuildPanelSort, UiPrefsState } from '../../../core/gameTypes';
-import { GameIcon } from '../../ui/icons';
+import { Switch } from '../../ui';
 
 /*
  * Меню «⋯» панели строительства (Scens/17, §3.9): фильтры и сортировка.
@@ -12,51 +12,14 @@ import { GameIcon } from '../../ui/icons';
 
 type Filters = UiPrefsState['buildPanel'];
 
-/** Ползунок как в референсе: подпись слева, переключатель справа. */
-function Switch({
-  checked,
-  onChange,
-  label,
-  icon,
-  title,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  icon?: string;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      title={title}
-      className="hud-touch flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/[0.04]"
-    >
-      {icon && <GameIcon icon={icon} size={14} className="text-warning" />}
-      <span className="flex-1 text-[12px] text-content-secondary">
-        {label}
-      </span>
-      <span
-        className="relative h-4 w-8 shrink-0 rounded-full transition-colors"
-        style={{ background: checked ? 'var(--accent)' : 'var(--ink-700)' }}
-      >
-        <span
-          className="absolute top-0.5 h-3 w-3 rounded-full transition-all"
-          style={{ background: 'var(--ink-950)', left: checked ? '1.125rem' : '0.125rem' }}
-        />
-      </span>
-    </button>
-  );
-}
-
 export function BuildOptions({
   filters,
+  withPayback,
   onChange,
 }: {
   filters: Filters;
+  /** Рынок открыт: до него окупаемость сказать нечем. */
+  withPayback: boolean;
   onChange: (next: Partial<Filters>) => void;
 }) {
   return (
@@ -64,47 +27,29 @@ export function BuildOptions({
       className="mx-3 mt-1.5 rounded-md border"
       style={{ borderColor: 'var(--edge)', background: 'var(--surface-2)' }}
     >
-      <Switch
-        checked={filters.onlyPositive}
-        onChange={(v) => onChange({ onlyPositive: v })}
-        icon="bulb"
-        label="Только с бонусом соседей на выбранной клетке"
-        title="Оставить в списке только здания, которые на выбранной клетке получают бонус от соседей"
-      />
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pb-2 text-[12px]">
-        {/* То же состояние, что у строки «Откроются позже»: закрытые не пропадают, а сворачиваются. */}
-        <label
-          className="hud-touch flex cursor-pointer items-center gap-1.5 text-content-secondary"
-          title="Свернуть «Откроются позже» в конце списка"
-        >
-          <input
-            type="checkbox"
-            checked={filters.onlyUnlocked}
-            onChange={(e) => onChange({ onlyUnlocked: e.target.checked })}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-          свернуть закрытые
-        </label>
-        <label className="hud-touch flex cursor-pointer items-center gap-1.5 text-content-secondary">
-          <input
-            type="checkbox"
-            checked={filters.onlyAffordable}
-            onChange={(e) => onChange({ onlyAffordable: e.target.checked })}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-          по карману
-        </label>
+      <Switch checked={filters.onlyPositive} onChange={(v) => onChange({ onlyPositive: v })} className="px-3">
+        Только с бонусом соседей на выбранной клетке
+      </Switch>
+      <Switch checked={filters.onlyAffordable} onChange={(v) => onChange({ onlyAffordable: v })} className="px-3">
+        Только те, на которые хватает
+      </Switch>
+      {/* То же состояние, что у строки «Откроются позже»: закрытые не пропадают, а сворачиваются. */}
+      <Switch checked={filters.onlyUnlocked} onChange={(v) => onChange({ onlyUnlocked: v })} className="px-3">
+        Свернуть «Откроются позже»
+      </Switch>
+      <label className="hud-touch flex items-center gap-2 px-3 pb-2 text-[12px] text-content-secondary">
+        <span className="flex-1">Порядок</span>
         <select
           value={filters.sortBy}
           onChange={(e) => onChange({ sortBy: e.target.value as BuildPanelSort })}
-          className="hud-touch ml-auto rounded py-1 pl-1.5 pr-5 text-[12px]"
-          title="Порядок списка"
+          className="hud-touch rounded py-1 pl-1.5 pr-5 text-[12px]"
         >
           <option value="name">по названию</option>
+          {withPayback && <option value="payback">по окупаемости</option>}
           <option value="cost">по стоимости</option>
           <option value="placed">по количеству</option>
         </select>
-      </div>
+      </label>
     </div>
   );
 }

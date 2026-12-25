@@ -51,7 +51,7 @@ describe('ссылки реплик', () => {
 
     followIcarusLink(icarusLineLink('energy_starving')!.target);
     expect(useUiStore.getState().section).toBe('build');
-    expect(useUiStore.getState().catalogCategory).toBe('energy');
+    expect(useUiStore.getState().catalogBuilding).toBe('generator_mk1');
     // Вкладка каталога, выбранная игроком, остаётся его (bigplan 77).
     expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('all');
   });

@@ -14,6 +14,7 @@
 import type { BuildPanelCategory } from '../core/gameTypes';
 import { CHAPTERS } from '../core/constants/chapters';
 import { CHAPTER_SECTION_LABEL } from '../core/constants/sectionLabels';
+import { followGoalLink } from './goalNavigation';
 import { showBaseTile } from './mapNavigation';
 import { platformOutOfFuel } from '../core/systems/platformFuel';
 import { useGameStore } from './gameStore';
@@ -24,6 +25,8 @@ export type IcarusTarget =
       kind: 'section';
       section: PanelSectionId;
       buildCategory?: BuildPanelCategory;
+      /** Здание, о котором реплика: каталог базы покажет его первой строкой (bigplan 77). */
+      buildingId?: string;
       marketTab?: MarketTabId;
       prestigeTab?: PrestigeTabId;
     }
@@ -42,17 +45,17 @@ export interface IcarusLink {
 const section = (
   label: string,
   id: PanelSectionId,
-  extra: { buildCategory?: BuildPanelCategory; marketTab?: MarketTabId; prestigeTab?: PrestigeTabId } = {},
+  extra: { buildCategory?: BuildPanelCategory; buildingId?: string; marketTab?: MarketTabId; prestigeTab?: PrestigeTabId } = {},
 ): IcarusLink => ({ label, target: { kind: 'section', section: id, ...extra } });
 
 /** Реплики с фиксированным id. Реплики-настроение (flavor_*) и пролог ссылок не имеют — им некуда вести. */
 const LINKS: Readonly<Record<string, IcarusLink>> = {
-  prologue_8: section('Поставить генератор', 'build', { buildCategory: 'energy' }),
-  energy_starving: section('Поставить генератор', 'build', { buildCategory: 'energy' }),
+  prologue_8: section('Поставить генератор', 'build', { buildingId: 'generator_mk1' }),
+  energy_starving: section('Поставить генератор', 'build', { buildingId: 'generator_mk1' }),
   energy_balance: section('Энергобаланс', 'power'),
   base_under_fire: section('Бой', 'combat'),
-  wave_in_three_minutes: section('Поставить турель', 'build', { buildCategory: 'defense' }),
-  first_wave_incoming: section('Поставить турель', 'build', { buildCategory: 'defense' }),
+  wave_in_three_minutes: section('Поставить турель', 'build', { buildingId: 'turret_mk1' }),
+  first_wave_incoming: section('Поставить турель', 'build', { buildingId: 'turret_mk1' }),
   first_wave_repelled: section('Бой', 'combat'),
   wave_outmatched: section('Бой', 'combat'),
   threat_grows: section('Бой', 'combat'),
@@ -62,7 +65,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   proximity_rules: section('Строительство', 'build'),
   quests_ready: section('Забрать награды', 'quests'),
   research_points: section('Исследования', 'research'),
-  storage_caps: section('Построить склад', 'build', { buildCategory: 'storage' }),
+  storage_caps: section('Построить склад', 'build', { buildingId: 'warehouse_mk1' }),
   archivist_hint: { label: 'Ядро ИКАРа → Автоматика', target: { kind: 'icarus', tab: 'automation' } },
   market_prices: section('Рынок', 'market', { marketTab: 'spot' }),
   contracts_hint: section('Контракты', 'market', { marketTab: 'contracts' }),
@@ -129,6 +132,11 @@ export function followIcarusLink(target: IcarusTarget): void {
     const dry = platformOutOfFuel(useGameStore.getState().galaxies.platforms);
     if (dry) ui.openCaravan(dry.platform.id, dry.fuel.map((f) => f.resource).join(','));
     else ui.open(target.section);
+    return;
+  }
+  if (target.buildingId) {
+    // Реплика — о базе: с платформы сначала вернёмся на неё, турели базы в каталоге платформы нет.
+    followGoalLink({ target: { to: 'building', buildingId: target.buildingId } });
     return;
   }
   if (target.buildCategory) {
