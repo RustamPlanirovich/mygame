@@ -5,14 +5,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useGameStore } from '../../features/gameStore';
 import { CHAPTERS, chapterStepsRemaining } from '../constants/chapters';
-import { CHAPTER_FINAL_STEP_ID, SCENARIO, SCENARIO_IDS, getScenarioStep } from '../constants/scenario';
+import { CHAPTER_FINAL_STEP_ID, SCENARIO, SCENARIO_IDS, getScenarioStep, isStepAnswered } from '../constants/scenario';
 import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import { TECHNOLOGIES } from '../constants/technologies';
 import type { GameState, Ship, TechnologyId } from '../gameTypes';
 import { MAP_DEFINITIONS } from '../constants/maps';
+import { MEGASTRUCTURES } from '../constants/megastructures';
 import { D } from '../math/format';
 import { megastructurePrice } from './megastructureFunding';
-import { STEPS_WITH_TASK, chapterIntro, chapterOpens, restartOpens, scenarioGoal, stepTask } from './scenarioGoal';
+import { STEPS_WITH_TASK, chapterIntro, chapterOpens, restartOpens, scenarioGoal, stepAim, stepTask } from './scenarioGoal';
 
 const S = () => useGameStore.getState();
 const set = (patch: (s: GameState) => Partial<GameState>) => useGameStore.setState(patch(S()));
@@ -47,16 +48,40 @@ describe('задание шага', () => {
   });
 
   it('считает, где есть что считать', () => {
-    set((s) => ({ grid: { ...s.grid, tiles: { '1,1': 'generator_mk1', '2,1': 'miner_mk1' }, tileLevels: { '1,1': 2 } } }));
+    stock({ energy: 450 });
+    set((s) => ({ grid: { ...s.grid, tiles: { '1,1': 'generator_mk1', '2,1': 'miner_mk1' }, tileLevels: { '1,1': 2 }, deposits: {} } }));
     expect(task('chains')).toBe('Поставьте пять зданий: сейчас 2');
     expect(task('scale')).toBe('Доведите станцию до 30 зданий: сейчас 2');
     expect(task('levels')).toContain('сейчас 2');
   });
 
-  it('называет, чего не хватает на здание, и молчит, когда хватает', () => {
+  it('пять зданий без сборщика углерода — ещё не всё: сталь без него не сварить (bigplan 77)', () => {
+    stock({ energy: 450 });
+    const five = (last: string) =>
+      set((s) => ({
+        grid: { ...s.grid, tiles: { a: 'generator_mk1', b: 'generator_mk1', c: 'miner_mk1', d: 'miner_mk1', e: last }, deposits: { '9,9': 'carbon' }, depositReserves: {} },
+      }));
+    const passed = () => getScenarioStep('chains')!.check(S());
+    five('miner_mk1');
+    set((s) => ({ currency: { ...s.currency, credits: D(1e5) } }));
+    expect(task('chains')).toBe('Поставьте сборщик углерода');
+    expect(passed()).toBe(false);
+    five('carbon_harvester_mk1');
+    expect(passed()).toBe(true);
+    // Жилы под него нет — требовать нечего.
+    five('miner_mk1');
+    set((s) => ({ grid: { ...s.grid, deposits: {} } }));
+    expect(passed()).toBe(true);
+  });
+
+  it('называет, с чего начать, и молчит, когда хватает', () => {
+    done(SCENARIO_IDS.slice(0, SCENARIO_IDS.indexOf('defense')));
     stock({ steel: 7, energy: 450 });
-    set((s) => ({ currency: { ...s.currency, credits: D(700) } }));
-    expect(task('defense')).toBe('Поставьте турель у базы: не хватает — Сталь 5, Кредиты 500');
+    set((s) => ({
+      currency: { ...s.currency, credits: D(700) },
+      research: { ...s.research, technologies: { ...s.research.technologies, basic_processing: true } },
+    }));
+    expect(task('defense')).toBe('Поставьте турель у базы. Сначала поставьте «Плавильня: Сталь»: даёт «Сталь», нужно ещё 5');
     stock({ steel: 12, energy: 450 });
     set((s) => ({ currency: { ...s.currency, credits: D(1200) } }));
     expect(task('defense')).toBe('Поставьте турель у базы');
@@ -65,7 +90,13 @@ describe('задание шага', () => {
   it('глава 6: чего не хватает на первый корабль', () => {
     set((s) => ({ currency: { ...s.currency, credits: D(2000) } }));
     stock({ steel: 100 });
-    expect(task('fleet')).toBe('Постройте корабль «Истребитель»: не хватает — Кредиты 3 000, Оружие 5, Реактивный двигатель 2');
+    done(stepsUpTo(4), 5);
+    const plan = stepAim(getScenarioStep('fleet')!, S()).plan!.map((step) => plainSpaces(step.text));
+    expect(plan).toEqual([
+      expect.stringMatching(/^Изучите «Продвинутое оружие» ради «Оружие» 5, до неё ещё/),
+      expect.stringMatching(/^Изучите «Ракетная техника» ради «Реактивный двигатель» 2, до неё ещё/),
+      expect.stringMatching(/не хватает 3 000 ₡|«Поручениях»/),
+    ]);
   });
 
   describe('глава 6: бой и охрана (bigplan 72)', () => {
@@ -107,7 +138,8 @@ describe('задание шага', () => {
       set(() => ({ currency: { credits: D(20_000), influence: D(300), researchPoints: D(40_000) } }));
       expect(task('fleet_escort')).toMatch(/^Изучите «Защитные системы» для платформы, до неё ещё \d технолог\S+: очков исследований 40 000 из 113 050$/);
       learn('defense_systems');
-      expect(task('fleet_escort')).toBe('Постройте платформу: не хватает — Кредиты 30 000, Влияние 700');
+      done(stepsUpTo(4), 5);
+      expect(task('fleet_escort')).toMatch(/^Постройте платформу\. Сначала (продайте лишнее на «Рынке»: не хватает 30 000 ₡|заберите награды)/);
       set((s) => ({ galaxies: { ...s.galaxies, platforms: [{ id: 'p1' }] as never } }));
       expect(task('fleet_escort')).toBe('Отправьте караван с кораблём охраны');
       fleet([]);
@@ -134,10 +166,56 @@ describe('задание шага', () => {
     expect(task('megastructure')).toBe('Дождитесь Сферы Дайсона: она строится');
   });
 
-  it('глава 3: пока культуры нет — что надо на библиотеку, потом счётчик', () => {
-    expect(task('culture')).toMatch(/^Поставьте библиотеку: не хватает — .*Пластик 40/);
-    set((s) => ({ culture: { ...s.culture, culture: D(250), culturePerSecond: D(2) } }));
-    expect(task('culture')).toBe('Поднимите культуру до второго уровня: 250 из 1 000');
+  it('глава 3: пока библиотеки нет — что на неё нужно, потом счётчик со сроком и другие слова (bigplan 77)', () => {
+    done(stepsUpTo(1), 2);
+    const goal = () => scenarioGoal(S());
+    expect(stepAim(getScenarioStep('culture')!, S()).plan!.some((step) => step.text.includes('«Пластик» 40'))).toBe(true);
+    expect(goal()).toMatchObject({ stepId: 'culture', section: 'build' });
+    set((s) => ({ grid: { ...s.grid, tiles: { '1,1': 'library_mk1' } }, culture: { ...s.culture, culture: D(250), culturePerSecond: D(2) } }));
+    expect(task('culture')).toBe('Поднимите культуру до второго уровня: 250 из 1 000 — ещё 6 мин');
+    expect(goal()).toMatchObject({ section: 'culture', where: 'Панель «Культура»' });
+    expect(goal().why).toContain('Библиотека копит культуру сама');
+    // Построена, но выключена: сказать об этом, а не показывать стоящий счётчик.
+    set((s) => ({ grid: { ...s.grid, tileDisabled: { '1,1': true } }, culture: { ...s.culture, culturePerSecond: D(0) } }));
+    expect(task('culture')).toContain('Сначала включите «Библиотека»');
+  });
+
+  it('контракт без своей станции: другие слова и порядок дел, а не «сдайте контракт» (bigplan 77)', () => {
+    done(stepsUpTo(0).concat('market'), 1);
+    const goal = scenarioGoal(S());
+    expect(goal).toMatchObject({ stepId: 'contracts', section: 'build' });
+    expect(goal.brief).toMatch(/^Запустите добычу и переработку: пик/);
+    expect(goal.why).toContain('работающая станция');
+    expect(goal.why).not.toBe(getScenarioStep('contracts')!.why);
+    set((s) => ({ prestige: { ...s.prestige, runPeakValuePerSec: D(1e6) } }));
+    expect(scenarioGoal(S())).toMatchObject({ task: 'Сдайте один контракт', section: 'market', why: getScenarioStep('contracts')!.why });
+  });
+
+  it('политика: называет цену самой доступной, а без влияния ведёт за ним', () => {
+    done(stepsUpTo(2), 3);
+    set((s) => ({ currency: { ...s.currency, influence: D(22) } }));
+    expect(task('politics')).toBe('Примите одну политику: самая доступная стоит 80 влияния. Сначала сдайте контракт: влияния 22 из 80');
+    set((s) => ({ currency: { ...s.currency, influence: D(500) } }));
+    expect(task('politics')).toBe('Примите одну политику');
+  });
+
+  it('первая подпрограмма: пока ни одна не открыта, говорит, чего ждать', () => {
+    expect(task('automation')).toBe('Включите любую подпрограмму ИКАРа. Сначала поставьте десять зданий: откроется «Аналитик», сейчас 0 из 10');
+    set((s) => ({ stats: { ...s.stats, mastery: { ...s.stats.mastery, buildingsPlaced: 10 } } }));
+    expect(task('automation')).toBe('Включите любую подпрограмму ИКАРа');
+  });
+
+  it('засчитывает достроенное, а ответом на шаг считает и заложенное (bigplan 77)', () => {
+    const job = (buildingId: string) => ({ kind: 'build' as const, buildingId, startedAt: Date.now(), duration: 9000 });
+    for (const [id, building] of [['energy', 'generator_mk1'], ['mining', 'miner_mk1'], ['defense', 'turret_mk1'], ['storage', 'warehouse_mk1']]) {
+      const step = getScenarioStep(id)!;
+      set((s) => ({ grid: { ...s.grid, tiles: { '1,1': building }, tileJobs: { '1,1': job(building) } } }));
+      expect(step.check(S()), id).toBe(false);
+      expect(isStepAnswered(step, S()), id).toBe(true);
+      expect(task(id), id).toMatch(/^Дождитесь: «.+» строится, ещё 9с$/);
+      set((s) => ({ grid: { ...s.grid, tileJobs: {} } }));
+      expect(step.check(S()), id).toBe(true);
+    }
   });
 });
 
@@ -146,17 +224,22 @@ describe('тексты шагов называют то, что есть в иг
   const nameOf = (id: string) => BUILDINGS_WITH_PROXIMITY.find((b) => b.id === id)!.name;
 
   it('путь к пластику', () => {
-    const { why } = getScenarioStep('culture')!;
-    for (const id of ['gas_exploration', 'oil_drilling', 'advanced_processing'] as TechnologyId[]) expect(why).toContain(`«${TECHNOLOGIES[id].name}»`);
+    // Технологии называет план цели, по одной и со ссылкой, а не абзац (bigplan 77).
+    done(stepsUpTo(1), 2);
+    const plan = stepAim(getScenarioStep('culture')!, S()).plan!;
+    expect(plan.map((step) => step.target)).toContainEqual({ to: 'technology', technologyId: 'advanced_processing' });
     expect(openedBy('oil_drilling', 'oil_well_mk1')).toBe(true);
     expect(openedBy('advanced_processing', 'oil_refinery_mk1')).toBe(true);
   });
 
   it('оружие и двигатели для первого корабля', () => {
     const { why } = getScenarioStep('fleet')!;
+    done(stepsUpTo(4), 5);
+    const places = stepAim(getScenarioStep('fleet')!, S()).plan!.map((step) => step.target);
     for (const [tech, building] of [['advanced_weapons', 'weapon_factory_mk1'], ['rocket_science', 'jet_engine_factory_mk1']] as const) {
       expect(why).toContain(`«${TECHNOLOGIES[tech].name}»`);
-      expect(why).toContain(`«${nameOf(building)}»`);
+      expect(places).toContainEqual({ to: 'technology', technologyId: tech });
+      expect(nameOf(building)).toBeTruthy();
       expect(openedBy(tech, building)).toBe(true);
     }
   });
@@ -185,17 +268,34 @@ describe('карточка цели', () => {
     expect(scenarioGoal(S()).why).toMatch(/^2 перезапуска откроют главу 4 «Блок управления»/);
   });
 
-  it('после последней главы цель — вознесение с числом', () => {
-    done(SCENARIO_IDS, 6, { lifetimeQuantumPoints: 12_345 });
-    const goal = scenarioGoal(S());
-    expect(goal.kind).toBe('ascension');
-    // Зачисленные 12 345 и 3 за пройденную главу, которые дал бы престиж сейчас (bigplan 72).
-    expect(plainSpaces(goal.task)).toBe('Вознесение: 12 348 из 100 000 QP');
-    expect(goal.why).toContain('мегаструктур 0 из 4');
+  it('после последней главы — ступени к вознесению: ближайшая и её номер (bigplan 77)', () => {
+    const works = { runPeakValuePerSec: D(1e6) };
+    const goal = () => scenarioGoal(S());
+    done(SCENARIO_IDS, 6, { lifetimeQuantumPoints: 12_345, availableQuantumPoints: 500 });
+    expect(goal()).toMatchObject({ kind: 'ascension', done: 0, total: 5 });
+    expect(goal().task).toMatch(/^Потратьте Quantum Points: 500 QP, хватает на \d+ улучшени/);
     expect(restartOpens(S())).toBeNull();
 
-    done(SCENARIO_IDS, 6, { lifetimeQuantumPoints: 100_000 });
-    expect(scenarioGoal(S()).task).toBe('Вознесение: мегаструктур 0 из 4');
+    done(SCENARIO_IDS, 6, { availableQuantumPoints: 0 });
+    expect(goal()).toMatchObject({ done: 1, brief: expect.stringMatching(/^Запустите добычу/) });
+
+    // Перезапуск сносит мегаструктуры: пока их не хватает, стройку не просим.
+    done(SCENARIO_IDS, 5, { availableQuantumPoints: 0, ...works });
+    set((s) => ({ culture: { ...s.culture, currentLevel: 9 }, megastructures: { ...s.megastructures, built: { dyson_sphere: { active: true } } as never } }));
+    if (goal().kind === 'ascension') expect(goal()).toMatchObject({ done: 2, task: 'Перезапустите протокол: престижей 5 из 6' });
+
+    set((s) => ({ megastructures: { ...s.megastructures, built: {} as never } }));
+    done(SCENARIO_IDS, 6, { availableQuantumPoints: 0, ...works });
+    expect(goal()).toMatchObject({ done: 3, task: expect.stringMatching(/^Изучите «Мегаструктуры» для «Сфера Дайсона»/) });
+    set((s) => ({ research: { ...s.research, technologies: { ...s.research.technologies, megastructures: true } } }));
+    expect(goal()).toMatchObject({ done: 3, task: expect.stringMatching(/^Внесите на «Сфера Дайсона»: отстаёт .+, 0/) });
+
+    const built = Object.fromEntries(Object.keys(MEGASTRUCTURES).map((id) => [id, { active: true }]));
+    set((s) => ({ megastructures: { ...s.megastructures, built: built as never } }));
+    expect(goal().done).toBe(4);
+    expect(plainSpaces(goal().task)).toMatch(/^Доведите Quantum Points до 100 000: сейчас 1[23] \d{3}$/);
+    done(SCENARIO_IDS, 6, { lifetimeQuantumPoints: 100_000, ...works });
+    expect(goal()).toMatchObject({ done: 5, total: 5, task: 'Всё готово к вознесению' });
   });
 });
 
@@ -261,10 +361,14 @@ describe('срочная цель: вторая турель до полной �
   it('пока энергия на турель не помещается в накопитель, просит конденсатор', () => {
     const max = (n: number) => set((s) => ({ resources: { ...s.resources, energy: { ...s.resources.energy, max: D(n) } } }));
     set((s) => ({ buildings: s.buildings.map((b) => (b.id === 'turret_mk1' ? { ...b, count: 1 } : b)) }));
+    stock({ energy: 500 });
     max(500);
-    expect(task(URGENT)).toMatch(/^Для второй турели поставьте «Малый Конденсатор»/);
+    expect(task(URGENT)).toMatch(/^Поставьте вторую турель\. Сначала поставьте «Малый Конденсатор»: накопитель вмещает 500, а нужно 5\d\d$/);
+    max(450);
+    // «Нужен «Малый Конденсатор»» — а нужно было два (bigplan 77).
+    expect(task(URGENT)).toContain('поставьте 2 × «Малый Конденсатор»');
     max(1000);
-    expect(task(URGENT)).toMatch(/^Поставьте вторую турель/);
+    expect(task(URGENT)).not.toContain('Конденсатор');
   });
 });
 

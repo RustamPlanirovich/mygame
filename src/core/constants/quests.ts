@@ -60,7 +60,7 @@ export const STARTER_QUESTS: Quest[] = [
   {
     id: 'quest_research_lab',
     title: 'Мне нужно, чтобы кто-то читал архив',
-    description: 'Исследовательский центр даёт очки исследований каждую секунду. Без него чертежи открываются только поручениями.',
+    description: 'Исследовательский центр даёт очки исследований каждую секунду. Без него очки приносят только поручения.',
     type: 'build',
     // Было 'research_center' без суффикса — 200 RP висели недостижимыми.
     target: 'research_center_mk1',
@@ -75,7 +75,7 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_first_tech',
-    title: 'Первый восстановленный чертёж',
+    title: 'Первая восстановленная технология',
     description: 'Любая технология в панели «Исследования». Дальше архив читается легче.',
     type: 'research',
     target: 'any',
@@ -157,8 +157,8 @@ export const STARTER_QUESTS: Quest[] = [
   {
     id: 'quest_first_ship',
     prestigeRequired: 5,
-    title: 'Собрать корабль по чужому чертежу',
-    description: 'Первый корабль флота. Чертёж старше меня, но он собирается из того, что мы уже делаем.',
+    title: 'Собрать корабль по чужому проекту',
+    description: 'Первый корабль флота. Проект старше меня, но он собирается из того, что мы уже делаем.',
     type: 'build',
     target: 'ship',
     targetAmount: 1,

@@ -13,12 +13,22 @@
  * строка, а не пять раз в секунду.
  */
 
-import type Decimal from 'break_eternity.js';
-import type { BuildPanelCategory, GameState, TechnologyId } from '../gameTypes';
-import type { PanelSectionId } from '../../features/uiStore';
+import type { BuildPanelCategory, DemonId, GameState, MegastructureId, TechnologyId } from '../gameTypes';
+import type { PanelSectionId, PrestigeTabId } from '../../features/uiStore';
 import { ascensionStatus } from '../constants/ascension';
-import { CHAPTERS, chapterStepsRemaining, currentChapter, nextChapter, storyPrestigeOf, type Chapter } from '../constants/chapters';
+import {
+  CHAPTERS,
+  chapterStepsRemaining,
+  currentChapter,
+  isSectionOpen,
+  nextChapter,
+  storyPrestigeOf,
+  type Chapter,
+} from '../constants/chapters';
 import { CULTURE_LEVELS } from '../constants/cultureLevels';
+import { MEGASTRUCTURES, achievedEndingIds } from '../constants/megastructures';
+import { POLICIES, missingTechnologies } from '../constants/policies';
+import { readyQuestRewards } from '../constants/quests';
 import {
   CHAPTER_FINAL_STEP_ID,
   OWN_PRODUCTION_MIN,
@@ -26,6 +36,7 @@ import {
   getScenarioStep,
   caravanEscort,
   hasOwnProduction,
+  needsCarbon,
   placedCount,
   totalPlaced,
   type ScenarioStep,
@@ -37,120 +48,120 @@ import { TECHNOLOGIES } from '../constants/technologies';
 import { costLabel } from '../i18n/costLabel';
 import { plural } from '../i18n/plural';
 import { rewardLabel } from '../i18n/rewardLabel';
-import { D, formatNumber, formatPercent } from '../math/format';
-import { BASE_TURRET_ID } from './baseDefenseStatus';
+import { roughTime } from '../i18n/roughTime';
+import { D, formatNumber, formatPercent, formatRate } from '../math/format';
+import { BASE_SHIELD_ID, BASE_TURRET_ID } from './baseDefenseStatus';
 import { formatPoints } from './confirmTexts';
-import { buildCreditCost } from './construction';
-import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
-import { BATTERY_ID } from './defenseAdvice';
+import { demonMasteryProgress, isDemonMastered } from './demonMastery';
 import { laggingLine } from './funding';
-import { fundingLines, fundingProgress } from './megastructureFunding';
+import type { GoalTarget } from './goalLinks';
+import {
+  GENERATOR_ID,
+  HARVESTER_ID,
+  SMELTER_ID,
+  blockersOf,
+  buildingPlan,
+  buildingWait,
+  energyStep,
+  influenceStep,
+  pricePlan,
+  productionPlan,
+  techTask,
+  whole,
+  withFirstStep,
+  type PlanStep,
+} from './goalPlan';
+import { formatRemaining, remainingMs } from './jobs';
+import { megastructureTechnologies } from './megastructureAccess';
+import { currentMegastructure, fundingLines, fundingProgress } from './megastructureFunding';
 import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST } from './platformCost';
 import { platformBuildLock } from './platformDefense';
+import { prestigeShop } from './prestigeShop';
+
+/** Меньше — и на добытчик уже не хватает: спрашиваем, прибывает ли энергия. */
+const LOW_ENERGY = 100;
 
 // ── Задание шага ────────────────────────────────────────────────────────────
 
-/** Счётное — целым: «Сталь 5», а не «Сталь 5.00», как печатает formatNumber до сотни. */
-const whole = (n: Decimal): string => (n.lt(1e6) ? formatPoints(n.toNumber()) : formatNumber(n));
-
-/** «Сталь 5, Кредиты 444» — чего не хватает до цены; пусто, если хватает всего. */
-function lacking(state: GameState, cost: Partial<Record<string, Decimal>>): string {
-  return Object.entries(cost)
-    .flatMap(([id, need]) => {
-      const have =
-        id === 'credits' || id === 'influence' ? state.currency[id] : state.resources[id as keyof GameState['resources']]?.amount;
-      const lack = (need ?? D(0)).sub(have ?? D(0));
-      return lack.gt(0) ? [`${costLabel(id)} ${whole(lack.ceil())}`] : [];
-    })
-    .join(', ');
+/** Что сказать о шаге прямо сейчас. Незаданное берётся из самого шага. */
+export interface StepAim {
+  /** Само задание, без «с чего начать». */
+  text: string;
+  /** Что сделать до него, по порядку (goalPlan.ts). Пусто — ничего не мешает. */
+  plan?: PlanStep[];
+  why?: string;
+  where?: string;
+  section?: PanelSectionId;
+  /** Место, которое важнее обычной ссылки шага. */
+  target?: GoalTarget;
+  /** Здание, о котором задание: чего на него не хватает, показывает шапка телефона. */
+  buildingId?: string;
 }
 
-const withLack = (task: string, lack: string): string => (lack ? `${task}: не хватает — ${lack}` : task);
-
-/** «Поставьте турель» — и чего на неё не хватает по нынешней цене. */
-function buildTask(state: GameState, buildingId: string, task: string): string {
-  const building = state.buildings.find((b) => b.id === buildingId);
-  if (!building) return task;
-  const multiplier = buildingCostMultiplierOf(state);
-  return withLack(task, lacking(state, { ...nextCopyCost(building, multiplier), credits: buildCreditCost(building, multiplier) }));
+/** «Поставьте турель»: уже строится — ждём, иначе — чего не хватает и с чего начать. */
+function buildAim(state: GameState, buildingId: string, text: string): StepAim {
+  const wait = buildingWait(state, buildingId);
+  if (wait) return { text: wait.text, target: wait.target ?? undefined };
+  return { text, buildingId, plan: buildingPlan(state, buildingId) };
 }
 
-/** Счётчик или работающее производство: шаги глав 2, 4 и 5 без него не засчитываются. */
-const productionTask = (state: GameState): string =>
-  `Запустите добычу и переработку: пик ${formatNumber(state.prestige.runPeakValuePerSec)} из ${formatNumber(D(OWN_PRODUCTION_MIN.get()))} ₡/с`;
+/** Счётчик и порядок работающей станции: шаги глав 2 и 5 без неё не засчитываются. */
+const productionAim = (state: GameState, why: string): StepAim => ({
+  text: `Запустите добычу и переработку: пик ${formatNumber(state.prestige.runPeakValuePerSec)} из ${formatNumber(D(OWN_PRODUCTION_MIN.get()))} ₡/с`,
+  plan: productionPlan(state),
+  why,
+  where: '«Строительство»: «Добыча», затем «Переработка»',
+  section: 'build',
+});
 
 const maxLevel = (state: GameState): number =>
   Object.values(state.grid.tileLevels ?? {}).reduce((max, level) => Math.max(max, level), 1);
 
-/**
- * Технология в конце ветки: сколько технологий и очков осталось до неё, считая её саму. Одна её цена
- * обманывала бы — до «Мегаструктур» она лишь пятая часть пути (bigplan 72).
- */
-function techTask(state: GameState, id: TechnologyId, purpose = ''): string {
-  const left = new Set<TechnologyId>();
-  const visit = (techId: TechnologyId) => {
-    if (state.research.technologies[techId] || left.has(techId)) return;
-    left.add(techId);
-    TECHNOLOGIES[techId].prerequisites.forEach(visit);
-  };
-  visit(id);
-  const cost = D([...left].reduce((sum, techId) => sum + TECHNOLOGIES[techId].cost, 0));
-  const points = state.currency.researchPoints;
-  const before = left.size - 1;
-  const path = before > 0 ? `, до неё ещё ${before} ${plural(before, 'технология', 'технологии', 'технологий')}` : '';
-  const task = `Изучите «${TECHNOLOGIES[id].name}»${purpose}${path}`;
-  return points.gte(cost)
-    ? `${task} — очков хватает`
-    : `${task}: очков исследований ${whole(points.floor())} из ${whole(cost)}`;
-}
-
-/** Задание и место, где его делать, — когда до панели самого шага игроку ещё рано. */
-interface StepLead {
-  task: string;
-  where: string;
-  section: PanelSectionId;
-}
-
 const inResearch = (id: TechnologyId) => ({
   where: `Панель «Исследования», «${TECHNOLOGIES[id].name}»`,
   section: 'research' as const,
+  target: { to: 'technology', technologyId: id } as const,
 });
 
+/** Очки на технологию лежат в невыданных наградах — сначала за ними. */
+function techAim(state: GameState, id: TechnologyId, purpose = ''): StepAim {
+  const ready = isSectionOpen('quests', storyPrestigeOf(state), state.scenario) ? readyQuestRewards(state.quests.activeQuests).researchPoints : 0;
+  const short = state.currency.researchPoints.lt(TECHNOLOGIES[id].cost);
+  return {
+    text: techTask(state, id, purpose),
+    plan:
+      ready > 0 && short
+        ? [{ kind: 'do', text: `Заберите награды в «Поручениях»: там ${formatPoints(ready)} очков исследований`, target: { to: 'section', section: 'quests' } }]
+        : [],
+  };
+}
+
 /** Каравану и бою на мирной планете нужна платформа. Что сделать, чтобы она появилась; `null` — уже есть. */
-function platformLead(state: GameState): StepLead | null {
+function platformLead(state: GameState): StepAim | null {
   if (state.galaxies.platforms.length > 0) return null;
   const lock = platformBuildLock(state.research.technologies);
-  if (lock) return { task: techTask(state, lock, ' для платформы'), ...inResearch(lock) };
+  if (lock) return { ...techAim(state, lock, ' для платформы'), ...inResearch(lock) };
   return {
-    task: withLack(
-      'Постройте платформу',
-      lacking(state, { credits: D(PLATFORM_CREDIT_COST.get()), influence: D(PLATFORM_INFLUENCE_COST.get()) }),
-    ),
+    text: 'Постройте платформу',
+    plan: pricePlan(state, { credits: D(PLATFORM_CREDIT_COST.get()), influence: D(PLATFORM_INFLUENCE_COST.get()) }),
     where: 'Панель «Платформы»',
     section: 'platforms',
   };
 }
 
-/** Корабль погиб или разобран — шаги о флоте начинаются с нового. */
-function shipLead(state: GameState): StepLead | null {
-  if (state.fleet.ships.length > 0) return null;
-  return { task: STEP_TASKS.fleet(state), where: 'Панель «Флот»', section: 'fleet' };
+function shipAim(state: GameState): StepAim {
+  const ship = SHIP_DEFINITIONS.fighter;
+  if (state.fleet.buildQueue.length > 0) return { text: 'Дождитесь первого корабля: он строится' };
+  return { text: `Постройте корабль «${ship.name}»`, plan: pricePlan(state, ship.buildCost) };
 }
+
+/** Корабль погиб или разобран — шаги о флоте начинаются с нового. */
+const shipLead = (state: GameState): StepAim | null =>
+  state.fleet.ships.length > 0 ? null : { ...shipAim(state), where: 'Панель «Флот»', section: 'fleet' };
 
 /** Волны ходят и к базе — на мирной планете только к платформе. */
 const isPeacefulPlanet = (state: GameState): boolean =>
   !!state.maps.currentMapId && getMapDefinition(state.maps.currentMapId)?.modifiers.includes('peaceful') === true;
-
-const battleLead = (state: GameState): StepLead | null =>
-  shipLead(state) ?? (isPeacefulPlanet(state) ? platformLead(state) : null);
-
-const escortLead = (state: GameState): StepLead | null => platformLead(state) ?? shipLead(state);
-
-/** Шаг → с чего начать, если его условие пока недостижимо. */
-const STEP_LEADS: Record<string, (state: GameState) => StepLead | null> = {
-  fleet_battle: battleLead,
-  fleet_escort: escortLead,
-};
 
 function battleTask(state: GameState): string {
   const { ships, autoDefend } = state.fleet;
@@ -162,94 +173,181 @@ function battleTask(state: GameState): string {
     : `Включите «Автозащиту» или приставьте корабль к ${guard}`;
 }
 
+/** «Сталь, 12.4 %» — вниз: иначе «25 %» стояло бы у невыполненной цели. */
+function laggingShare(state: GameState, id: MegastructureId): string {
+  const worst = laggingLine(fundingLines(id, state.megastructures.funds[id]));
+  return `${costLabel(worst.key)}, ${formatPercent(Math.floor(fundingProgress(id, state.megastructures) * 1000) / 1000, 1)}`;
+}
+
+/** Веху держит самая отстающая позиция, и число без её имени ничего не говорит (bigplan 73). */
+const sphereTask = (state: GameState, task: string): string => `${task}: отстаёт ${laggingShare(state, 'dyson_sphere')}`;
+
+/** Сталь на турель есть, а орудие уже строится — второй раз его не просим. */
+function secondTurretAim(state: GameState): StepAim {
+  const ids = [BASE_TURRET_ID, BASE_SHIELD_ID];
+  if (ids.reduce((sum, id) => sum + placedCount(state, id), 0) >= 2) {
+    const wait = ids.map((id) => buildingWait(state, id)).find(Boolean);
+    if (wait) return { text: wait.text, target: wait.target ?? undefined };
+  }
+  return { text: 'Поставьте вторую турель', buildingId: BASE_TURRET_ID, plan: buildingPlan(state, BASE_TURRET_ID) };
+}
+
+function chainsAim(state: GameState): StepAim {
+  const text = `Поставьте пять зданий: сейчас ${totalPlaced(state)}`;
+  const energy = state.resources.energy.amount.lt(LOW_ENERGY) ? energyStep(state) : null;
+  if (!needsCarbon(state)) return { text, plan: energy ? [energy] : [] };
+  const harvester = buildAim(state, HARVESTER_ID, 'Поставьте сборщик углерода');
+  if (totalPlaced(state) >= 5) return { ...harvester, target: { to: 'deposit', deposit: 'carbon', buildingId: HARVESTER_ID } };
+  return {
+    text,
+    plan: [
+      ...(harvester.plan ?? []),
+      { kind: 'do', text: 'Поставьте сборщик углерода: без него не сварить сталь', target: { to: 'deposit', deposit: 'carbon', buildingId: HARVESTER_ID } },
+    ],
+  };
+}
+
+function smelterAim(state: GameState): StepAim {
+  if (placedCount(state, SMELTER_ID) === 0) return buildAim(state, SMELTER_ID, 'Поставьте плавильню');
+  const plan = blockersOf(state, SMELTER_ID);
+  return plan.length > 0
+    ? { text: 'Получите первую сталь', plan }
+    : { text: 'Дождитесь первой стали: плавильня работает' };
+}
+
+/** Подпрограмма открывается, когда игрок уже делал это сам: включать пока нечего — говорим, чего ждать. */
+function automationAim(state: GameState): StepAim {
+  const text = 'Включите любую подпрограмму ИКАРа';
+  if ((Object.keys(state.demons.active) as DemonId[]).some((id) => isDemonMastered(id, state.stats))) return { text };
+  const { have, need } = demonMasteryProgress('oracle', state.stats);
+  return {
+    text,
+    plan: [{ kind: 'do', text: `Поставьте десять зданий: откроется «Аналитик», сейчас ${have} из ${need}`, target: { to: 'catalog', category: 'all' } }],
+  };
+}
+
+const LIBRARY_ID = 'library_mk1';
+
 /**
- * «Внесите четверть каждой позиции Сферы Дайсона: отстаёт Сталь, 12.4 %» — вниз: иначе «25 %» стояло бы у
- * невыполненной цели. Веху держит самая отстающая позиция, и число без её имени ничего не говорит (bigplan 73).
+ * После постройки библиотеки карточка продолжала объяснять, где взять пластик и какие технологии изучить: всё это уже
+ * сделано, а что теперь надо просто ждать, и сколько, не говорила (bigplan 77).
  */
-function sphereTask(state: GameState, task: string): string {
-  const share = fundingProgress('dyson_sphere', state.megastructures);
-  const worst = laggingLine(fundingLines('dyson_sphere', state.megastructures.funds.dyson_sphere));
-  return `${task}: отстаёт ${costLabel(worst.key)}, ${formatPercent(Math.floor(share * 1000) / 1000, 1)}`;
+function cultureAim(state: GameState): StepAim {
+  const { culture, culturePerSecond } = state.culture;
+  const need = CULTURE_LEVELS.find((level) => level.level === 2)?.requiredCulture ?? D(0);
+  const text = `Поднимите культуру до второго уровня: ${whole(culture.floor())} из ${whole(need)}`;
+  const inCulture = { where: 'Панель «Культура»', section: 'culture', target: { to: 'section', section: 'culture' } } as const;
+  if (culturePerSecond.gt(0)) {
+    const seconds = need.sub(culture).max(0).div(culturePerSecond).toNumber();
+    return {
+      text: `${text} — ещё ${roughTime(seconds)}`,
+      why: `Библиотека копит культуру сама, сейчас ${formatRate(culturePerSecond)}. Ещё одна прибавит столько же, а до уровня можно и просто подождать.`,
+      ...inCulture,
+    };
+  }
+  if (placedCount(state, LIBRARY_ID) === 0) return buildAim(state, LIBRARY_ID, 'Поставьте библиотеку');
+  return {
+    text,
+    plan: blockersOf(state, LIBRARY_ID),
+    why: 'Библиотека копит культуру, пока работает и получает энергию.',
+    ...inCulture,
+    target: { to: 'placed', buildingId: LIBRARY_ID },
+  };
 }
 
-/** Что ставить ради второй турели: её саму или накопитель, в который поместится её цена. Туда же ведёт кнопка. */
-export function secondTurretBuilding(state: GameState): string {
-  const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
-  const energy = turret && nextCopyCost(turret, buildingCostMultiplierOf(state)).energy;
-  const hasBattery = state.buildings.some((b) => b.id === BATTERY_ID);
-  return hasBattery && energy?.gt(state.resources.energy.max) ? BATTERY_ID : BASE_TURRET_ID;
+const CENTER_ID = 'political_center_mk1';
+
+function politicsAim(state: GameState): StepAim {
+  if (state.politics.activePolicies.length > 0) {
+    const wait = buildingWait(state, CENTER_ID);
+    if (wait) return { text: wait.text, target: wait.target ?? undefined };
+    return {
+      text: 'Заработайте влияние здесь: сдайте контракт или поставьте Политический центр',
+      why: 'Политика уже действует и каждую секунду тратит влияние. Кончится запас — она отключится, поэтому нужен свой приход.',
+    };
+  }
+  const cheapest = Object.values(POLICIES)
+    .filter((policy) => missingTechnologies(policy, state.research.technologies).length === 0)
+    .reduce((min, policy) => Math.min(min, policy.influenceCost), Infinity);
+  const enough = state.currency.influence.gte(cheapest);
+  return {
+    text: `Примите одну политику${enough ? '' : `: самая доступная стоит ${formatPoints(cheapest)} влияния`}`,
+    plan: enough ? [] : [influenceStep(state, D(cheapest))],
+  };
 }
 
-/** Шаг → что сделать, одной строкой. Полноту сторожит scenarioGoal.test.ts. */
-const STEP_TASKS: Record<string, (state: GameState) => string> = {
-  energy: (s) => buildTask(s, 'generator_mk1', 'Поставьте генератор рядом с рудой'),
-  mining: (s) => buildTask(s, 'miner_mk1', 'Поставьте добытчик на рудную жилу'),
-  chains: (s) => `Поставьте пять зданий: сейчас ${totalPlaced(s)}`,
-  research: (s) => {
-    const tech = TECHNOLOGIES.basic_processing;
-    const points = s.currency.researchPoints;
-    return points.gte(tech.cost)
-      ? `Изучите «${tech.name}» — очков хватает`
-      : `Изучите «${tech.name}»: очков исследований ${whole(points.floor())} из ${whole(D(tech.cost))}`;
+const contractAim = (state: GameState): StepAim =>
+  hasOwnProduction(state)
+    ? { text: 'Сдайте один контракт' }
+    : productionAim(state, 'Контракт засчитаю, когда за ним стоит работающая станция: свои добытчики и плавильня, а не купленный груз.');
+
+const expansionAim = (state: GameState): StepAim =>
+  hasOwnProduction(state)
+    ? { text: 'Откройте вторую галактику или постройте платформу' }
+    : productionAim(state, 'Форпосту нужно снабжение, поэтому сначала — работающая станция здесь: добытчики и плавильня.');
+
+/** Шаг → что сделать. Полноту сторожит scenarioGoal.test.ts. */
+const STEP_AIMS: Record<string, (state: GameState) => StepAim> = {
+  energy: (s) => buildAim(s, GENERATOR_ID, 'Поставьте генератор рядом с рудой'),
+  mining: (s) => buildAim(s, 'miner_mk1', 'Поставьте добытчик на рудную жилу'),
+  chains: chainsAim,
+  research: (s) => techAim(s, 'basic_processing'),
+  processing: smelterAim,
+  defense: (s) => buildAim(s, BASE_TURRET_ID, 'Поставьте турель у базы'),
+  storage: (s) => buildAim(s, 'warehouse_mk1', 'Поставьте склад'),
+  automation: automationAim,
+  levels: (s) => ({ text: `Улучшите любое здание до третьего уровня: сейчас ${maxLevel(s)}` }),
+  scale: (s) => {
+    const energy = s.resources.energy.amount.lt(LOW_ENERGY) ? energyStep(s) : null;
+    return { text: `Доведите станцию до 30 зданий: сейчас ${totalPlaced(s)}`, plan: energy ? [energy] : [] };
   },
-  processing: (s) =>
-    placedCount(s, 'steel_smelter_mk1') > 0
-      ? 'Дождитесь первой стали: плавильне нужны руда и углерод'
-      : buildTask(s, 'steel_smelter_mk1', 'Поставьте плавильню'),
-  defense: (s) => buildTask(s, 'turret_mk1', 'Поставьте турель у базы'),
-  storage: (s) => buildTask(s, 'warehouse_mk1', 'Поставьте склад'),
-  automation: () => 'Включите любую подпрограмму ИКАРа',
-  levels: (s) => `Улучшите любое здание до третьего уровня: сейчас ${maxLevel(s)}`,
-  scale: (s) => `Доведите станцию до 30 зданий: сейчас ${totalPlaced(s)}`,
-  // Вторая турель дороже стартового накопителя: пока он мал, копить на неё бесполезно (bigplan 73).
-  second_turret: (s) => {
-    const id = secondTurretBuilding(s);
-    const name = s.buildings.find((b) => b.id === id)?.name;
-    return buildTask(s, id, id === BATTERY_ID ? `Для второй турели поставьте «${name}»` : 'Поставьте вторую турель');
-  },
-  market: () => 'Продайте или купите что-нибудь на рынке',
-  contracts: (s) => (hasOwnProduction(s) ? 'Сдайте один контракт' : productionTask(s)),
-  culture: (s) => {
-    const need = CULTURE_LEVELS.find((level) => level.level === 2)?.requiredCulture ?? D(0);
-    if (s.culture.culturePerSecond.gt(0)) {
-      return `Поднимите культуру до второго уровня: ${whole(s.culture.culture.floor())} из ${whole(need)}`;
-    }
-    return buildTask(s, 'library_mk1', 'Поставьте библиотеку');
-  },
-  politics: (s) =>
-    s.politics.activePolicies.length > 0
-      ? 'Заработайте влияние здесь: сдайте контракт или поставьте Политический центр'
-      : 'Примите одну политику',
-  expansion: (s) => (hasOwnProduction(s) ? 'Откройте вторую галактику или постройте платформу' : productionTask(s)),
-  fleet: (s) => {
-    const ship = SHIP_DEFINITIONS.fighter;
-    return s.fleet.buildQueue.length > 0
-      ? 'Дождитесь первого корабля: он строится'
-      : withLack(`Постройте корабль «${ship.name}»`, lacking(s, ship.buildCost));
-  },
-  fleet_battle: battleTask,
+  second_turret: secondTurretAim,
+  market: () => ({ text: 'Продайте или купите что-нибудь на рынке' }),
+  contracts: contractAim,
+  culture: cultureAim,
+  politics: politicsAim,
+  expansion: expansionAim,
+  fleet: shipAim,
+  fleet_battle: (s) => shipLead(s) ?? (isPeacefulPlanet(s) ? platformLead(s) : null) ?? { text: battleTask(s) },
   fleet_escort: (s) =>
-    caravanEscort(s) ? 'Караван идёт под охраной' : 'Отправьте караван с кораблём охраны',
-  mega_orbit: (s) => techTask(s, 'space_stations'),
-  mega_blueprint: (s) => techTask(s, 'megastructures'),
-  mega_first: () => 'Внесите первый взнос на Сферу Дайсона: любой ресурс, сколько есть',
-  mega_quarter: (s) => sphereTask(s, 'Внесите четверть каждой позиции Сферы Дайсона'),
-  mega_half: (s) => sphereTask(s, 'Внесите половину каждой позиции Сферы Дайсона'),
-  mega_three_quarters: (s) => sphereTask(s, 'Внесите три четверти каждой позиции Сферы Дайсона'),
-  megastructure: (s) =>
+    platformLead(s) ?? shipLead(s) ?? { text: caravanEscort(s) ? 'Караван идёт под охраной' : 'Отправьте караван с кораблём охраны' },
+  mega_orbit: (s) => techAim(s, 'space_stations'),
+  mega_blueprint: (s) => techAim(s, 'megastructures'),
+  mega_first: () => ({ text: 'Внесите первый взнос на Сферу Дайсона: любой ресурс, сколько есть' }),
+  mega_quarter: (s) => ({ text: sphereTask(s, 'Внесите четверть каждой позиции Сферы Дайсона') }),
+  mega_half: (s) => ({ text: sphereTask(s, 'Внесите половину каждой позиции Сферы Дайсона') }),
+  mega_three_quarters: (s) => ({ text: sphereTask(s, 'Внесите три четверти каждой позиции Сферы Дайсона') }),
+  megastructure: (s) => ({
     // Именно Сфера: другая мегаструктура в очереди главу не закроет.
-    s.megastructures.constructionQueue.some((job) => job.megastructureId === 'dyson_sphere')
+    text: s.megastructures.constructionQueue.some((job) => job.megastructureId === 'dyson_sphere')
       ? 'Дождитесь Сферы Дайсона: она строится'
       : sphereTask(s, 'Внесите всё на Сферу Дайсона'),
+  }),
 };
 
-/** Что сделать, чтобы закрыть шаг. У шага без задания — его заголовок. */
+/*
+ * Карточку, кнопку и список дел спрашивают порознь об одном и том же состоянии, а разбор нехватки обходит поле.
+ * Состояние стора неизменяемо: новое — новый объект, и прежний ответ уходит вместе с ним.
+ */
+const aims = new WeakMap<GameState, Map<string, StepAim>>();
+
+/** Что сказать о шаге прямо сейчас. У шага без своих слов — его заголовок. */
+export function stepAim(step: Pick<ScenarioStep, 'id' | 'title'>, state: GameState): StepAim {
+  let known = aims.get(state);
+  if (!known) aims.set(state, (known = new Map()));
+  let aim = known.get(step.id);
+  if (!aim) known.set(step.id, (aim = STEP_AIMS[step.id]?.(state) ?? { text: step.title }));
+  return aim;
+}
+
+/** Одной строкой: что сделать и с чего начать. */
 export function stepTask(step: ScenarioStep, state: GameState): string {
-  return STEP_LEADS[step.id]?.(state)?.task ?? STEP_TASKS[step.id]?.(state) ?? step.title;
+  const { text, plan = [] } = stepAim(step, state);
+  return withFirstStep(text, plan);
 }
 
 /** Шаги с заданием — для теста. */
-export const STEPS_WITH_TASK: readonly string[] = Object.keys(STEP_TASKS);
+export const STEPS_WITH_TASK: readonly string[] = Object.keys(STEP_AIMS);
 
 // ── Что откроет глава ───────────────────────────────────────────────────────
 
@@ -278,8 +376,10 @@ export interface ScenarioGoal {
   stepId: string | null;
   /** Номер главы сюжета — по нему карточка решает, приходить ли развёрнутой. */
   chapter: number;
-  /** Задание — первая строка, видна и в свёрнутом виде. */
+  /** Задание и с чего начать — первая строка, видна и в свёрнутом виде. */
   task: string;
+  /** Само задание, без «с чего начать»: порядок действий под ним стоит списком. */
+  brief: string;
   /** Реплика ИКАРа. */
   title: string;
   why: string;
@@ -319,13 +419,16 @@ export function chapterPrize(state: GameState): string[] {
   ];
 }
 
-function restartGoal(state: GameState, chapter: Chapter, next: Chapter): Pick<ScenarioGoal, 'task' | 'title' | 'why'> {
+function restartGoal(state: GameState, chapter: Chapter, next: Chapter): Pick<ScenarioGoal, 'task' | 'brief' | 'title' | 'why' | 'where'> {
   const restarts = Math.max(1, next.prestigeRequired - state.prestige.prestigeCount);
   const opens = chapterOpens(next, state.buildings);
   const target = `главу ${next.number} «${next.title}»${opens ? `: ${opens}` : ''}`;
+  const task = `Глава ${chapter.number} пройдена. Дальше — перезапуск`;
   return {
-    task: `Глава ${chapter.number} пройдена. Дальше — перезапуск`,
+    task,
+    brief: task,
     title: 'Дальше — только через перезапуск',
+    where: 'Панель «Престиж», вкладка «Перезапуск»',
     why:
       restarts === 1
         ? `Перезапуск откроет ${target}. Станция начнётся заново, Quantum Points и улучшения престижа останутся.`
@@ -334,32 +437,101 @@ function restartGoal(state: GameState, chapter: Chapter, next: Chapter): Pick<Sc
   };
 }
 
-function ascensionGoal(state: GameState): Pick<ScenarioGoal, 'task' | 'title' | 'why'> {
-  const { prestiges, quantumPoints, megastructures, met } = ascensionStatus(state);
-  const left = [
-    !quantumPoints.met && `Quantum Points ${formatPoints(quantumPoints.have)} из ${formatPoints(quantumPoints.need)} — вместе с теми, что дал бы престиж сейчас`,
-    !prestiges.met && `престижей ${prestiges.have} из ${prestiges.need}`,
-    !megastructures.met && `мегаструктур ${megastructures.have} из ${megastructures.need}, все в одном забеге`,
-  ].filter(Boolean);
+// ── Вознесение ──────────────────────────────────────────────────────────────
+
+/**
+ * Ступени к вознесению (bigplan 77). После последней главы карточка писала «Вознесение: 12 348 из 100 000 QP» и
+ * молчала о том, что делать сейчас, — а сейчас стоял пустой забег с непотраченными QP. Ступени по порядку: сначала
+ * потратить очки и поднять станцию, потом перезапуски, и лишь за последним — мегаструктуры: перезапуск их сносит. В
+ * счётчике карточки — ступень, а не «7/7» пройденной главы.
+ */
+const RUNGS = 5;
+
+export interface AscensionAim extends StepAim {
+  /** Пройдено ступеней и всего. */
+  done: number;
+  total: number;
+}
+
+const toPrestige = (tab: PrestigeTabId, name: string) => ({ where: `Панель «Престиж», вкладка «${name}»`, target: { to: 'prestige', tab } }) as const;
+
+/** Мегаструктуры забега: есть куда вносить — что отстаёт, строится — ждём, закрыта — какой технологией. */
+function megastructureAim(state: GameState, have: number, need: number): StepAim | null {
+  const inBuild = { where: 'Панель «Мегаструктуры», вкладка «Стройка»', target: { to: 'megastructures', tab: 'build' } } as const;
+  const why = `Нужны все ${need} мегаструктуры в одном забеге, построено ${have}. Каждая ведёт и к своей концовке, а концовка прибавляет к престижу.`;
+  const technologiesOf = (id: MegastructureId) => megastructureTechnologies(id, state.research.technologies, state.politics.activePolicies);
+  const current = currentMegastructure(state.megastructures, technologiesOf);
+  if (current) return { text: `Внесите на «${MEGASTRUCTURES[current].name}»: отстаёт ${laggingShare(state, current)}`, why, ...inBuild };
+  const [job] = state.megastructures.constructionQueue;
+  if (job) {
+    const left = formatRemaining(remainingMs(job, Date.now()));
+    return { text: `Дождитесь: «${MEGASTRUCTURES[job.megastructureId].name}» строится, ещё ${left}`, why, ...inBuild };
+  }
+  const closed = (Object.keys(MEGASTRUCTURES) as MegastructureId[]).find((id) => !state.megastructures.built[id]);
+  if (!closed) return null;
+  const { requiredTechnology, name } = MEGASTRUCTURES[closed];
+  return { ...techAim(state, requiredTechnology, ` для «${name}»`), why, ...inResearch(requiredTechnology) };
+}
+
+function ascensionRung(state: GameState): [done: number, aim: StepAim] {
+  if (!hasOwnProduction(state)) {
+    const shop = prestigeShop(state.prestige, achievedEndingIds(state));
+    const count = shop.filter((item) => item.group === 'affordable' && item.cost > 0).length;
+    if (count > 0) {
+      return [0, {
+        text: `Потратьте Quantum Points: ${formatPoints(state.prestige.availableQuantumPoints)} QP, хватает на ${count} ${plural(count, 'улучшение', 'улучшения', 'улучшений')}`,
+        why: 'Улучшения действуют с первой минуты забега: покупать их выгоднее сейчас, пока станция пуста.',
+        ...toPrestige('upgrades', 'Улучшения'),
+      }];
+    }
+    return [1, productionAim(state, 'Забег начинается с пустой станции. Сначала — своё производство: оно и приносит Quantum Points.')];
+  }
+  const { prestiges, quantumPoints, megastructures } = ascensionStatus(state);
+  if (!prestiges.met) {
+    return [2, {
+      text: `Перезапустите протокол: престижей ${prestiges.have} из ${prestiges.need}`,
+      why: 'Мегаструктуры перезапуск сносит, поэтому сначала — все нужные перезапуски, а стройка — в последнем забеге.',
+      ...toPrestige('prestige', 'Перезапуск'),
+    }];
+  }
+  const building = megastructures.met ? null : megastructureAim(state, megastructures.have, megastructures.need);
+  if (building) return [3, building];
+  if (!quantumPoints.met) {
+    return [4, {
+      text: `Доведите Quantum Points до ${formatPoints(quantumPoints.need)}: сейчас ${formatPoints(quantumPoints.have)}`,
+      why: 'В счёт идут и очки, которые дал бы престиж сейчас: перезапускать ради них не нужно, а срок назван на вкладке «Вознесение».',
+      ...toPrestige('ascension', 'Вознесение'),
+    }];
+  }
+  return [RUNGS, { text: 'Всё готово к вознесению', ...toPrestige('ascension', 'Вознесение') }];
+}
+
+const rungs = new WeakMap<GameState, AscensionAim>();
+
+export function ascensionAim(state: GameState): AscensionAim {
+  let aim = rungs.get(state);
+  if (!aim) {
+    const [done, rung] = ascensionRung(state);
+    rungs.set(state, (aim = { ...rung, done, total: RUNGS }));
+  }
+  return aim;
+}
+
+function ascensionGoal(state: GameState): Pick<ScenarioGoal, 'task' | 'brief' | 'title' | 'why' | 'where' | 'done' | 'total'> {
+  const { text, plan = [], why, where, done, total } = ascensionAim(state);
   return {
-    task: met
-      ? 'Всё готово к вознесению'
-      : !quantumPoints.met
-        ? `Вознесение: ${formatPoints(quantumPoints.have)} из ${formatPoints(quantumPoints.need)} QP`
-        : !prestiges.met
-          ? `Вознесение: престижей ${prestiges.have} из ${prestiges.need}`
-          : `Вознесение: мегаструктур ${megastructures.have} из ${megastructures.need}`,
+    task: withFirstStep(text, plan),
+    brief: text,
     title: 'История рассказана. Мы — нет',
-    why: [
-      // Что открывает круг — performAscension, unlocks: первые три дают новое, дальше растут бонусы.
-      state.ascension.ascensionCount >= 3
-        ? 'Главы этого круга кончились. Вознесение начинает новый — с очками вознесения и бонусами сильнее прежних.'
-        : 'Главы кончились, игра — нет. Вознесение начинает новый круг, и первые три открывают новое: повторяемые исследования, эволюцию зданий, процедурные галактики.',
-      left.length > 0 ? `Осталось: ${left.join('; ')}.` : '',
-      'Концовки собирают в «Мегаструктурах» — их четыре, и каждая прибавляет к престижу.',
-    ]
-      .filter(Boolean)
-      .join(' '),
+    // Что открывает круг — performAscension, unlocks: первые три дают новое, дальше растут бонусы.
+    why:
+      why ??
+      (state.ascension.ascensionCount >= 3
+        ? 'Вознесение начинает новый круг — с очками вознесения и бонусами сильнее прежних.'
+        : 'Вознесение начинает новый круг, и первые три открывают новое: повторяемые исследования, эволюцию зданий, процедурные галактики.'),
+    where: where ?? '',
+    done,
+    total,
   };
 }
 
@@ -400,16 +572,17 @@ export function scenarioGoal(state: GameState): ScenarioGoal {
 
   const step = remaining.find((s) => s.urgent?.(state)) ?? remaining[0];
   if (step) {
-    const lead = STEP_LEADS[step.id]?.(state);
+    const aim = stepAim(step, state);
     return {
       ...counters,
       kind: 'step',
       stepId: step.id,
       task: stepTask(step, state),
+      brief: aim.text,
       title: step.title,
-      why: step.why,
-      where: lead?.where ?? step.where ?? '',
-      section: lead?.section ?? step.section,
+      why: aim.why ?? step.why,
+      where: aim.where ?? step.where ?? '',
+      section: aim.section ?? step.section,
       buildCategory: step.buildCategory,
       button: 'Показать где',
       reward: rewardText(step.reward),
@@ -423,7 +596,6 @@ export function scenarioGoal(state: GameState): ScenarioGoal {
     kind: next ? 'restart' : 'ascension',
     stepId: null,
     ...(next ? restartGoal(state, chapter, next) : ascensionGoal(state)),
-    where: next ? 'Панель «Престиж», вкладка «Перезапуск»' : 'Панель «Престиж», вкладка «Вознесение»',
     section: 'prestige',
     buildCategory: undefined,
     button: 'Открыть «Престиж»',
