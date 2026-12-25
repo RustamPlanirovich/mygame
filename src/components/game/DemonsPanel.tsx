@@ -89,6 +89,7 @@ export function DemonsPanel() {
                 </div>
                 <div className="text-xs text-warning mt-0.5">
                   Откроется после: {mastery.label}
+                  {mastery.have > 0 && mastery.need > 1 && ` — осталось ${mastery.need - mastery.have}`}
                 </div>
               </div>
             );

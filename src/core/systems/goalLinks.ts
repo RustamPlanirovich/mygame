@@ -23,6 +23,7 @@ import type {
   PanelSectionId,
   PrestigeTabId,
   ResearchTabId,
+  SettingsTabId,
 } from '../../features/uiStore';
 import type { PlayersTabId } from '../gameTypes.market';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
@@ -68,6 +69,9 @@ export type GoalTarget =
   | { to: 'buildings'; filter: BuildingsFilter }
   /** «Энергия и экология», прокрученная к экологии. */
   | { to: 'ecology' }
+  /** Статья «Справки» или один предмет из её справочника. */
+  | { to: 'help'; article: string; item?: string }
+  | { to: 'settings'; tab: SettingsTabId }
   | { to: 'section'; section: PanelSectionId };
 
 export interface GoalLink {
@@ -151,6 +155,8 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'research':
     case 'megastructures':
     case 'analytics':
+    case 'help':
+    case 'settings':
       return target.to;
     case 'caravan':
       return 'logistics';

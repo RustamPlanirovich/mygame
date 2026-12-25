@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useRef } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
@@ -18,10 +18,12 @@ import { isPanelFullscreen, usePanelFullscreen } from '../../hooks/usePanelFulls
 import { GameIcon } from '../ui/icons';
 import { lazyWithRetry } from '../ui/lazyWithRetry';
 import { PanelBoundary } from '../ErrorBoundary';
-import { ChevronLeft, X } from 'lucide-react';
+import { ChevronLeft, HelpCircle, X } from 'lucide-react';
 
 import { BuildPanel } from './BuildPanel';
 import { MainMenu } from './MainMenu';
+import { MenuSearch } from './MenuSearch';
+import { sectionArticle } from './help/sectionArticles';
 import { TileInspector } from './TileInspector';
 
 /*
@@ -60,6 +62,7 @@ const AchievementsPanel = lazyWithRetry(() => import('./AchievementsPanel'));
 const MegastructuresPanel = lazyWithRetry(() => import('./MegastructuresPanel').then((m) => ({ default: m.MegastructuresPanel })));
 const QuestsPanel = lazyWithRetry(() => import('./QuestsPanel').then((m) => ({ default: m.QuestsPanel })));
 const HelpPanel = lazyWithRetry(() => import('./help/HelpPanel').then((m) => ({ default: m.HelpPanel })));
+const MenuResults = lazyWithRetry(() => import('./help/MenuResults').then((m) => ({ default: m.MenuResults })));
 const AnalyticsPanel = lazyWithRetry(() => import('./analytics/AnalyticsPanel').then((m) => ({ default: m.AnalyticsPanel })));
 const FinancePanel = lazyWithRetry(() => import('./finance').then((m) => ({ default: m.FinancePanel })));
 const CulturePanel = lazyWithRetry(() => import('./culture/CulturePanel').then((m) => ({ default: m.CulturePanel })));
@@ -323,6 +326,17 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     return id ? (s.buildings.find((b) => b.id === id)?.name ?? null) : null;
   });
 
+  // Поиск в шапке «Меню»: ушли из меню — следующий раз с чистого поля.
+  const [menuQuery, setMenuQuery] = useState('');
+  const [enterAt, setEnterAt] = useState(0);
+  useEffect(() => {
+    if (section !== 'menu') setMenuQuery('');
+  }, [section]);
+  const typeMenuQuery = (query: string) => {
+    setMenuQuery(query);
+    setEnterAt(0);
+  };
+
   if (section === null) return null;
 
   /*
@@ -343,6 +357,12 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         : (tileBuildingName ?? `Клетка ${grid.selected.x}, ${grid.selected.y}`)
       : SECTION_LABEL[guardedSection];
 
+  const openArticle = () => {
+    const ui = useUiStore.getState();
+    const article = isBaseTile && guardedSection === 'inspector' && grid.selected ? 'storage' : sectionArticle(guardedSection, ui);
+    if (article) ui.openHelp({ entryId: article });
+  };
+
   const back = backLabel(backPlace, { section: guardedSection, tile: grid.selected }, backTileName);
 
   const pickFromMenu = (id: MenuItemId) => {
@@ -361,6 +381,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   const renderSection = () => {
     if (guardedSection === 'menu') {
+      if (menuQuery.trim()) return <MenuResults query={menuQuery} enterAt={enterAt} />;
       return (
         <MainMenu
           openIds={openIds}
@@ -420,6 +441,21 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
           {/* Две строки, а не многоточие: «Ежедневные награды» и имена зданий на телефоне обрезались. */}
           <span className="line-clamp-2 leading-tight">{title}</span>
         </span>
+        {guardedSection === 'menu' && (
+          <MenuSearch query={menuQuery} onChange={typeMenuQuery} onEnter={() => setEnterAt(Date.now())} />
+        )}
+        {/* «Достаток» в «Культуре», «угроза» в «Бое»: слово искали в справке сами, угадывая статью (bigplan 77). */}
+        {guardedSection !== 'menu' && guardedSection !== 'help' && (
+          <button
+            type="button"
+            onClick={openArticle}
+            title="Справка об этом разделе"
+            aria-label="Справка об этом разделе"
+            className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
+          >
+            <HelpCircle size={16} />
+          </button>
+        )}
         <button
           type="button"
           onClick={handleClose}

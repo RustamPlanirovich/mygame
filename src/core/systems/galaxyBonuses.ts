@@ -53,7 +53,7 @@ const KIND: Record<GalaxyBonusKind, KindSpec> = {
   energy_saving: { label: 'Расход энергии', lowers: true, value: 0.08, cap: 0.5, capMax: 0.9 },
   fleet: { label: 'Боевая мощь кораблей', value: 0.15, cap: 1, capMax: 10 },
   platforms: { label: 'Защита платформ', value: 0.12, cap: 1, capMax: 10 },
-  quantum_points: { label: 'Прирост Quantum Points', value: 0.2, cap: 1, capMax: 10 },
+  quantum_points: { label: 'Прирост QP', value: 0.2, cap: 1, capMax: 10 },
   // Понижение возвращает половину нынешней цены улучшения. Опусти администратор предел — и уровень,
   // купленный со скидкой больше половины, вернул бы больше уплаченного: поэтому выше 0,5 не поднять.
   upgrade_cost: { label: 'Цена улучшения зданий', lowers: true, value: 0.1, cap: 0.5, capMax: 0.5 },

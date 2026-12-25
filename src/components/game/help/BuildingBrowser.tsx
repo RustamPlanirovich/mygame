@@ -15,6 +15,9 @@ import { depositLabel, resourceLabel } from '../../../core/i18n/label';
 import { plural } from '../../../core/i18n/plural';
 import { Badge, EmptyState } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
+import type { GoalTarget } from '../../../core/systems/goalLinks';
+import { selectChapterPrestige } from '../../../core/constants/chapters';
+import { canFollow } from './helpLinks';
 import {
   BUILDING_GROUPS,
   buildBuildingReference,
@@ -49,7 +52,13 @@ const ALWAYS_ON: Partial<Record<BuildingGroupId, string>> = {
   defense: 'нет: оборона всегда наготове',
 };
 
-const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
+type OnLink = (target: GoalTarget) => void;
+
+const BuildingCard: React.FC<{ facts: BuildingFacts; onLink: OnLink }> = ({ facts, onLink }) => {
+  const prestige = useGameStore(selectChapterPrestige);
+  const allowed = (target: GoalTarget) => canFollow({ target }, useGameStore.getState(), prestige);
+  const catalog: GoalTarget = { to: 'building', buildingId: facts.id };
+  const technology: GoalTarget | null = facts.unlockTechId ? { to: 'technology', technologyId: facts.unlockTechId } : null;
   const energyOut = facts.production.find((e) => e.resource === 'energy');
   const otherOut = facts.production.filter((e) => e.resource !== 'energy');
 
@@ -58,6 +67,12 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
       <p className="text-xs leading-relaxed text-content-muted">
         <IconText>{facts.description}</IconText>
       </p>
+      {/* Прочитал, что за здание, — дальше его ставят: искать его второй раз в каталоге незачем (bigplan 77). */}
+      {allowed(catalog) && (
+        <button type="button" className="btn hud-touch" onClick={() => onLink(catalog)}>
+          Показать в «Строительстве» <ChevronRight size={14} />
+        </button>
+      )}
 
       <div className="space-y-1">
         <StatRow
@@ -156,18 +171,18 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         {facts.combat && (
           <StatRow
             label="Огонь"
-            value={`${formatNumber(facts.combat.dps)} DPS за ${formatNumber(
+            value={`${formatNumber(facts.combat.dps)} урона в секунду за ${formatNumber(
               facts.combat.energyPerSecond,
-            )} ⚡/с (только во время волны)`}
+            )} ⚡/с, только во время волны`}
             tone="text-danger"
           />
         )}
         {facts.defense && (
           <StatRow
             label="Щит"
-            value={`+${formatNumber(facts.defense.shieldMaxHp)} HP, регенерация ${formatNumber(
+            value={`запас +${formatNumber(facts.defense.shieldMaxHp)}, восстанавливает ${formatNumber(
               facts.defense.shieldRegenPerSecond,
-            )} HP/с за ${formatNumber(facts.defense.energyPerSecond)} ⚡/с`}
+            )} в секунду за ${formatNumber(facts.defense.energyPerSecond)} ⚡/с`}
             tone="text-info"
           />
         )}
@@ -198,7 +213,21 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         )}
 
         {facts.unlockTechName && (
-          <StatRow label="Открывает технология" value={`${facts.unlockTechName}${facts.eraName ? ` (${facts.eraName})` : ''}`} />
+          <StatRow
+            label="Открывает технология"
+            value={
+              <>
+                {technology && allowed(technology) ? (
+                  <button type="button" className="place-link" onClick={() => onLink(technology)}>
+                    {facts.unlockTechName}
+                  </button>
+                ) : (
+                  facts.unlockTechName
+                )}
+                {facts.eraName ? ` (${facts.eraName})` : ''}
+              </>
+            }
+          />
         )}
         {(facts.opens.length > 0 || !facts.unlockTechName) && (
           <StatRow
@@ -243,15 +272,16 @@ const BuildingRow: React.FC<{
   open: boolean;
   /** Нет — карточка одна и раскрыта: сворачивать её незачем. */
   onToggle?: () => void;
-}> = ({ facts, placed, open, onToggle }) => {
+  onLink: OnLink;
+}> = ({ facts, placed, open, onToggle, onLink }) => {
   const summary = useMemo(() => {
     const parts: string[] = [];
     const energyOut = facts.production.find((e) => e.resource === 'energy');
     if (energyOut) parts.push(`+${formatNumber(energyOut.amount)} ⚡/с`);
     const other = facts.production.filter((e) => e.resource !== 'energy');
     if (other.length > 0) parts.push(rateList(other.slice(0, 2)));
-    if (facts.combat) parts.push(`${formatNumber(facts.combat.dps)} DPS`);
-    if (facts.defense) parts.push(`+${formatNumber(facts.defense.shieldMaxHp)} HP щита`);
+    if (facts.combat) parts.push(`урон ${formatNumber(facts.combat.dps)}/с`);
+    if (facts.defense) parts.push(`щит +${formatNumber(facts.defense.shieldMaxHp)}`);
     if (facts.researchPointsPerSecond) parts.push(`${facts.researchPointsPerSecond} ОИ/с`);
     if (facts.influencePerSecond) parts.push(`влияние ${facts.influencePerSecond}/с`);
     if (facts.creditsPerSecond) parts.push(`${facts.creditsPerSecond} ₡/с`);
@@ -289,13 +319,17 @@ const BuildingRow: React.FC<{
           <span className="shrink-0 font-mono text-xs text-accent">×{placed}</span>
         )}
       </button>
-      {open && <BuildingCard facts={facts} />}
+      {open && <BuildingCard facts={facts} onLink={onLink} />}
     </div>
   );
 };
 
 /** `onlyId` — здание, найденное поиском справки: его карточка уже раскрыта, искать её в списке из сотни не нужно. */
-export const BuildingBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void }> = ({ onlyId, onShowAll }) => {
+export const BuildingBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void; onLink: OnLink }> = ({
+  onlyId,
+  onShowAll,
+  onLink,
+}) => {
   const buildings = useGameStore((s) => s.buildings);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<BuildingGroupId | 'all'>('all');
@@ -326,7 +360,7 @@ export const BuildingBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void
     return (
       <div className="space-y-3">
         <div className="overflow-hidden rounded border border-edge">
-          <BuildingRow facts={only} placed={placedByBuilding.get(only.id) ?? 0} open />
+          <BuildingRow facts={only} placed={placedByBuilding.get(only.id) ?? 0} open onLink={onLink} />
         </div>
         <button type="button" onClick={onShowAll} className="btn hud-touch">
           Все здания ({facts.length})
@@ -412,6 +446,7 @@ export const BuildingBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void
                   placed={placedByBuilding.get(f.id) ?? 0}
                   open={openId === f.id}
                   onToggle={() => setOpenId((prev) => (prev === f.id ? null : f.id))}
+                  onLink={onLink}
                 />
               ))}
             </div>

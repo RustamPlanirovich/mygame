@@ -6,6 +6,8 @@ import { askConfirm, useConfirmStore } from '../features/confirmStore';
 
 interface HotkeyConfig {
   key: string;
+  /** Место на клавиатуре: в русской раскладке на «/» стоит точка, и по букве клавиши не узнать. */
+  code?: string;
   handler: () => void;
 }
 
@@ -17,6 +19,7 @@ export const HOTKEY_HELP: readonly { keys: string; action: string }[] = [
   { keys: 'F1', action: 'Справка' },
   { keys: 'F5', action: 'Сохранить игру' },
   { keys: 'F9', action: 'Загрузить последнее сохранение (сначала спросит)' },
+  { keys: '/', action: 'Найти место или ответ: «Меню» с поиском' },
   { keys: 'Esc', action: 'Закрыть окно или раздел, снять выделение' },
   { keys: 'Пробел + мышь', action: 'Двигать карту, не задевая здания' },
   { keys: 'Shift + клик', action: 'Добавить клетку к выделению или убрать из него' },
@@ -44,7 +47,7 @@ export const useHotkeys = (hotkeys: HotkeyConfig[], enabled = true) => {
       if (isTyping(e.target)) return;
 
       const key = e.key;
-      const matchedHotkey = hotkeys.find(h => h.key.toLowerCase() === key.toLowerCase());
+      const matchedHotkey = hotkeys.find(h => h.key.toLowerCase() === key.toLowerCase() || (h.code && h.code === e.code));
       
       if (matchedHotkey) {
         e.preventDefault();
@@ -93,6 +96,14 @@ export const useGameHotkeys = (enabled = true) => {
         }).then((agreed) => {
           if (agreed) void loadGame();
         });
+      },
+    },
+    {
+      key: '/',
+      code: 'Slash',
+      handler: () => {
+        // Поверх окна меню не видно: окно закрывают, потом ищут.
+        if (!document.querySelector('.modal-shell, [role="dialog"]')) useUiStore.getState().openSearch();
       },
     },
     {

@@ -12,6 +12,10 @@ import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
 import { formatNumber } from '../../../core/math/format';
 import { Badge, EmptyState } from '../../ui';
 import { IconText } from '../../ui/icons';
+import type { GoalTarget } from '../../../core/systems/goalLinks';
+import { isBuildingPanelVisible } from '../../../core/constants/buildCategories';
+import { selectChapterPrestige } from '../../../core/constants/chapters';
+import { plural } from '../../../core/i18n/plural';
 import {
   RESOURCE_GROUPS,
   buildResourceReference,
@@ -21,22 +25,50 @@ import {
   type ResourceLink,
 } from './resourceReference';
 
-const LinkList: React.FC<{ title: string; links: readonly ResourceLink[]; suffix: string }> = ({
+/** Что из зданий игрок уже может поставить и куда вести по нажатию. */
+interface Reach {
+  isOpen: (buildingId: string) => boolean;
+  onLink: (target: GoalTarget) => void;
+}
+
+/** Больше не читают: энергию тратят 116 зданий, и своих среди них было не найти (bigplan 77). */
+const SHOWN = 8;
+
+const LinkList: React.FC<{ title: string; links: readonly ResourceLink[]; suffix: string } & Reach> = ({
   title,
   links,
   suffix,
+  isOpen,
+  onLink,
 }) => {
+  const [all, setAll] = useState(false);
   if (links.length === 0) return null;
+  // Сначала то, что игроку открыто, внутри — от самых весомых.
+  const sorted = [...links].sort((a, b) => Number(isOpen(b.buildingId)) - Number(isOpen(a.buildingId)));
+  const open = sorted.filter((link) => isOpen(link.buildingId)).length;
+  const shown = all ? sorted : sorted.slice(0, Math.max(Math.min(open, SHOWN), Math.min(3, sorted.length)));
   return (
     <div>
       <div className="mb-1 text-xs font-semibold text-content-faint">
         {title}
       </div>
       <ul className="space-y-0.5">
-        {links.map((link) => (
+        {shown.map((link) => (
           <li key={link.buildingId} className="flex justify-between gap-2 text-xs">
-            <span className="min-w-0 truncate text-content-secondary">
-              <IconText>{link.buildingName}</IconText>
+            <span className="min-w-0 text-content-secondary">
+              {isOpen(link.buildingId) ? (
+                <button
+                  type="button"
+                  className="place-link"
+                  onClick={() => onLink({ to: 'help', article: 'ref-buildings', item: link.buildingId })}
+                >
+                  <IconText>{link.buildingName}</IconText>
+                </button>
+              ) : (
+                <>
+                  <IconText>{link.buildingName}</IconText> <span className="text-content-faint">· позже</span>
+                </>
+              )}
             </span>
             <span className="shrink-0 font-mono text-content-faint">
               {formatNumber(link.amount)}
@@ -45,11 +77,16 @@ const LinkList: React.FC<{ title: string; links: readonly ResourceLink[]; suffix
           </li>
         ))}
       </ul>
+      {shown.length < sorted.length && (
+        <button type="button" className="place-link hud-touch text-xs" onClick={() => setAll(true)}>
+          Ещё {sorted.length - shown.length} {plural(sorted.length - shown.length, 'здание', 'здания', 'зданий')}
+        </button>
+      )}
     </div>
   );
 };
 
-const ResourceCard: React.FC<{ facts: ResourceFacts }> = ({ facts }) => (
+const ResourceCard: React.FC<{ facts: ResourceFacts } & Reach> = ({ facts, isOpen, onLink }) => (
   <div className="space-y-2.5 border-t border-edge-subtle bg-surface-base/40 px-3 py-2.5">
     <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2 text-xs">
       <div>
@@ -64,20 +101,12 @@ const ResourceCard: React.FC<{ facts: ResourceFacts }> = ({ facts }) => (
           {facts.price ? `${formatNumber(facts.price)} ₡` : 'вне рынка'}
         </div>
       </div>
-      <div>
-        <div className="text-content-faint">Суммарный выпуск</div>
-        <div className="font-mono text-accent">{formatNumber(facts.totalProduction)}/с</div>
-      </div>
-      <div>
-        <div className="text-content-faint">Суммарный расход</div>
-        <div className="font-mono text-warning">{formatNumber(facts.totalConsumption)}/с</div>
-      </div>
     </div>
 
     <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-3">
-      <LinkList title="Производят" links={facts.producedBy} suffix="/с" />
-      <LinkList title="Потребляют" links={facts.consumedBy} suffix="/с" />
-      <LinkList title="Нужен для постройки" links={facts.usedInCostOf} suffix="" />
+      <LinkList title={facts.byproduct ? 'Побочный продукт этих зданий' : 'Производят'} links={facts.producedBy} suffix="/с" isOpen={isOpen} onLink={onLink} />
+      <LinkList title="Потребляют" links={facts.consumedBy} suffix="/с" isOpen={isOpen} onLink={onLink} />
+      <LinkList title="Нужен для постройки" links={facts.usedInCostOf} suffix="" isOpen={isOpen} onLink={onLink} />
     </div>
 
     {facts.producedBy.length === 0 && (
@@ -94,7 +123,7 @@ const ResourceRow: React.FC<{
   stock: string | null;
   open: boolean;
   onToggle?: () => void;
-}> = ({ facts, stock, open, onToggle }) => (
+} & Reach> = ({ facts, stock, open, onToggle, isOpen, onLink }) => (
   <div className="border-b border-edge-subtle last:border-0">
     <button
       type="button"
@@ -113,7 +142,8 @@ const ResourceRow: React.FC<{
         <IconText>{facts.label}</IconText>
       </span>
       <span className="shrink-0 font-mono text-xs text-content-faint">
-        делают {facts.producedBy.length}, нужен {facts.consumedBy.length}
+        делают {facts.producedBy.filter((l) => isOpen(l.buildingId)).length}, нужен{' '}
+        {facts.consumedBy.filter((l) => isOpen(l.buildingId)).length}
       </span>
       {facts.tradeable ? (
         <Badge tone="accent" className="shrink-0">
@@ -124,13 +154,23 @@ const ResourceRow: React.FC<{
       )}
       {stock && <span className="shrink-0 font-mono text-xs text-info">{stock}</span>}
     </button>
-    {open && <ResourceCard facts={facts} />}
+    {open && <ResourceCard facts={facts} isOpen={isOpen} onLink={onLink} />}
   </div>
 );
 
 /** `onlyId` — ресурс, найденный поиском справки: показывается одной раскрытой карточкой. */
-export const ResourceBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void }> = ({ onlyId, onShowAll }) => {
+export const ResourceBrowser: React.FC<{
+  onlyId?: string;
+  onShowAll?: () => void;
+  onLink: Reach['onLink'];
+}> = ({ onlyId, onShowAll, onLink }) => {
   const buildings = useGameStore((s) => s.buildings);
+  const prestige = useGameStore(selectChapterPrestige);
+  const visible = useMemo(
+    () => new Set(buildings.filter((b) => isBuildingPanelVisible(b, prestige)).map((b) => b.id)),
+    [buildings, prestige],
+  );
+  const isOpen = (id: string) => visible.has(id);
   const resources = useGameStore((s) => s.resources);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<ResourceGroupId | 'all'>('all');
@@ -164,7 +204,7 @@ export const ResourceBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void
     return (
       <div className="space-y-3">
         <div className="overflow-hidden rounded border border-edge">
-          <ResourceRow facts={only} stock={stockOf(only.id)} open />
+          <ResourceRow facts={only} stock={stockOf(only.id)} open isOpen={isOpen} onLink={onLink} />
         </div>
         <button type="button" onClick={onShowAll} className="btn hud-touch">
           Все ресурсы ({facts.length})
@@ -248,6 +288,8 @@ export const ResourceBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void
                   stock={stockOf(f.id)}
                   open={openId === f.id}
                   onToggle={() => setOpenId((prev) => (prev === f.id ? null : f.id))}
+                  isOpen={isOpen}
+                  onLink={onLink}
                 />
               ))}
             </div>
@@ -256,7 +298,7 @@ export const ResourceBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void
       )}
 
       <p className="text-xs leading-relaxed text-content-faint">
-        «Делают» и «нужен» в строке — сколько видов зданий производят ресурс и сколько его тратят. Ставки —
+        «Делают» и «нужен» — сколько открытых вам видов зданий производят ресурс и сколько его тратят. Ставки —
         за секунду на здании первого уровня. Синее число справа — ваш текущий запас.
       </p>
     </div>

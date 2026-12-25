@@ -31,6 +31,8 @@ const REQUIRED: Record<GoalTarget['to'], readonly string[]> = {
   platform: ['platformId'],
   buildings: ['filter'],
   ecology: [],
+  help: ['article'],
+  settings: ['tab'],
   section: ['section'],
 };
 

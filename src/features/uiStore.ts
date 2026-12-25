@@ -98,6 +98,22 @@ export type FleetTabId = 'ships' | 'build';
 /** Вкладки «Аналитики»: «за час +3.15K ₡» в «Финансах» ведёт сразу на кредиты (bigplan 77). */
 export type AnalyticsTabId = 'production' | 'roi' | 'credits';
 
+/** Вкладки «Настроек»: поиск «звук» обязан открыть звук, а не первую вкладку (bigplan 77). */
+export type SettingsTabId = 'gameplay' | 'audio' | 'hotkeys';
+
+/** Что открыто в «Справке» (bigplan 77). */
+export interface HelpView {
+  /** Статья или справочник; null — оглавление. */
+  entryId: string | null;
+  /** Одно здание или один ресурс из справочника. */
+  itemId: string | null;
+  query: string;
+  /** Докуда долистали статью: вернулись по «‹» — на то же место. */
+  top: number;
+  /** Когда открыли: та же статья по новой ссылке открывается заново. */
+  at: number;
+}
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -279,6 +295,20 @@ interface UiState {
   mapHint: { x: number; y: number; at: number; building?: boolean; beside?: string } | null;
   showTile: (coord: { x: number; y: number; building?: boolean; beside?: string }) => void;
 
+  /** Что показать в «Справке»; null — её открыли из меню, она начинается с поиска. */
+  helpView: HelpView | null;
+  /** Запомнить место в статье, не уходя из неё: следом ссылка уведёт в игру. */
+  keepHelpView: (view: Omit<HelpView, 'at'>) => void;
+  openHelp: (view: Partial<Omit<HelpView, 'at'>>) => void;
+
+  /** Открыть «Меню» с курсором в поиске: клавиша «/». Время — чтобы сработало и в уже открытом. */
+  searchAt: number;
+  openSearch: () => void;
+
+  settingsTab: SettingsTabId;
+  setSettingsTab: (tab: SettingsTabId) => void;
+  openSettings: (tab: SettingsTabId) => void;
+
   /** С каким отбором открыть «Здания»; время — чтобы та же ссылка сработала и во второй раз. */
   buildingsFocus: { filter: BuildingsFilter; at: number } | null;
   openBuildings: (filter: BuildingsFilter) => void;
@@ -305,6 +335,8 @@ const opened = (section: PanelSectionId): Partial<UiState> => ({
   ...(section === 'prestige' && { prestigeTab: null }),
   ...(section === 'megastructures' && { megaTab: null }),
   ...(section === 'build' && { catalogCategory: null }),
+  ...(section === 'help' && { helpView: null }),
+  ...(section === 'settings' && { settingsTab: 'gameplay' as const }),
 });
 
 /** Прокрутка раздела — у самой панели: сюда её докладывать на каждый поворот колеса незачем. */
@@ -485,6 +517,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   mapHint: null,
   showTile: ({ x, y, building, beside }) => set({ mapHint: { x, y, at: Date.now(), building, beside } }),
+
+  helpView: null,
+  keepHelpView: (view) => set((state) => ({ helpView: { ...view, at: state.helpView?.at ?? 0 } })),
+  openHelp: (view) =>
+    set((state) => goTo(state, 'help', { helpView: { entryId: null, itemId: null, query: '', top: 0, ...view, at: Date.now() } })),
+
+  searchAt: 0,
+  openSearch: () => set((state) => ({ ...goTo(state, 'menu'), searchAt: Date.now() })),
+
+  settingsTab: 'gameplay',
+  setSettingsTab: (settingsTab) => set((state) => (state.settingsTab === settingsTab ? state : { settingsTab })),
+  openSettings: (settingsTab) => set((state) => goTo(state, 'settings', { settingsTab })),
 
   buildingsFocus: null,
   openBuildings: (filter) =>

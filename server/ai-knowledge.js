@@ -41,7 +41,10 @@ const index = (chunk) => {
   const add = (list, weight) => { for (const s of list) count.set(s, (count.get(s) ?? 0) + weight); };
   add(stems(chunk.title), 3);
   add(stems(chunk.text), 1);
-  return { ...chunk, count, length: [...count.values()].reduce((a, b) => a + b, 0) };
+  const length = [...count.values()].reduce((a, b) => a + b, 0);
+  // Как об этом спрашивают игроки: ищем по этим словам, но в ответ они не идут и кусок длиннее не делают.
+  add(stems(chunk.asks ?? ''), 2);
+  return { ...chunk, count, length };
 };
 const BASE = KNOWLEDGE.chunks.map(index);
 

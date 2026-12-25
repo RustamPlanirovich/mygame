@@ -19,20 +19,51 @@
  *   = формула             — блок с формулой, моноширинный
  *   пустая строка         — граница абзаца
  *
- * Внутри строки: **жирный** и `код`. Эмодзи прогоняются через IconText, поэтому в справке
- * они рисуются тем же набором иконок, что и весь остальной интерфейс.
+ * Внутри строки: **жирный**, `код` и «Название места» — оно нажимается, если такое место открыто (helpLinks.ts).
+ * Эмодзи прогоняются через IconText, поэтому в справке они рисуются тем же набором иконок, что и весь остальной
+ * интерфейс.
  */
 
-import React, { type ReactNode } from 'react';
+import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { IconText } from '../../ui/icons';
+import type { GoalTarget } from '../../../core/systems/goalLinks';
+import { splitNames } from './helpLinks';
 
 // ─────────────────────────────────────────────────────────────── инлайн-разметка
+
+/** Куда ведёт название и что сделать по нажатию. Живёт одну отрисовку статьи: помнит, что уже было ссылкой. */
+interface Links {
+  /** Куда ведёт имя; null — никуда или место ещё закрыто. `before` — текст перед ним. */
+  resolve: (name: string, before: string) => GoalTarget | null;
+  onLink: (target: GoalTarget) => void;
+  /** Ссылка — первое упоминание в каждой части статьи: подчёркнутое в каждой строке читать нельзя. */
+  seen: Set<string>;
+}
+
+/** Текст, в котором «названия мест» — кнопки. Без стрелки «▸»: посреди фразы она мешает читать. */
+function withLinks(text: string, keyPrefix: string, links: Links, parts = splitNames(text)): ReactNode[] {
+  let before = '';
+  return parts.map((part, i) => {
+    const key = `${keyPrefix}-l${i}`;
+    const target = part.name ? links.resolve(part.name, before) : null;
+    before = part.text;
+    const id = target && JSON.stringify(target);
+    if (!target || !id || links.seen.has(id)) return <IconText key={key}>{part.text}</IconText>;
+    links.seen.add(id);
+    return (
+      <button key={key} type="button" className="place-link" onClick={() => links.onLink(target)}>
+        {part.text}
+      </button>
+    );
+  });
+}
 
 /**
  * `**жирный**` и `` `код` `` в узлы. Остальной текст идёт через IconText — иначе эмодзи в
  * справке рисовались бы системным шрифтом, а во всей игре — глифами Material Icons.
  */
-function inline(text: string, keyPrefix: string): ReactNode[] {
+function inline(text: string, keyPrefix: string, links: Links): ReactNode[] {
   const out: ReactNode[] = [];
   // Один проход обоими маркерами: раздельные проходы дали бы вложенность,
   // которую пришлось бы разбирать ещё раз.
@@ -43,15 +74,19 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
 
   const plain = (value: string) => {
     if (!value) return;
-    out.push(<IconText key={`${keyPrefix}-t${i++}`}>{value}</IconText>);
+    out.push(...withLinks(value, `${keyPrefix}-t${i++}`, links));
   };
 
   while ((match = re.exec(text)) !== null) {
     plain(text.slice(last, match.index));
     if (match[1] !== undefined) {
+      const bold = match[1];
+      // Здание и технологию в статьях выделяют жирным, без кавычек: их имена ни с чем не спутать.
+      const kind = links.resolve(bold, '')?.to;
+      const parts = kind === 'building' || kind === 'technology' ? [{ text: bold, name: bold }] : undefined;
       out.push(
         <strong key={`${keyPrefix}-b${i++}`} className="font-semibold text-content-primary">
-          <IconText>{match[1]}</IconText>
+          {withLinks(bold, `${keyPrefix}-b${i}`, links, parts)}
         </strong>,
       );
     } else if (match[2] !== undefined) {
@@ -251,31 +286,70 @@ const NOTE_STYLE = {
   tip: { box: 'border-accent/30 bg-accent/8', label: 'Совет', labelClass: 'text-accent' },
 } as const;
 
-function renderBlock(block: Block, index: number): ReactNode {
+/**
+ * Таблица. Две-три колонки помещаются всегда — строки переносятся; широкая прокручивается, и край с тенью и
+ * стрелкой говорит, что справа есть ещё: на телефоне обрывалось «120 с (первая волна забе…» без намёка (bigplan 77).
+ */
+function ScrollTable({ columns, children }: { columns: number; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const measure = () => {
+    const el = box.current;
+    if (el) setMore(el.scrollWidth - el.scrollLeft - el.clientWidth > 4);
+  };
+  useEffect(() => {
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (box.current) observer.observe(box.current);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className="relative rounded border border-edge-subtle">
+      <div ref={box} onScroll={measure} className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs" style={columns > 3 ? { minWidth: `${columns * 7.5}rem` } : undefined}>
+          {children}
+        </table>
+      </div>
+      {more && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-end"
+          style={{ background: 'linear-gradient(90deg, transparent, rgb(var(--c-ink-925)))' }}
+        >
+          <ChevronRight size={18} className="text-info" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function renderBlock(block: Block, index: number, links: Links): ReactNode {
   const key = `b${index}`;
 
   switch (block.kind) {
     case 'h2':
+      links.seen.clear();
       return (
         <h4
           key={key}
           className="mt-6 flex items-center gap-2 border-b border-edge-subtle pb-1 text-sm font-semibold uppercase tracking-wide text-accent first:mt-0"
         >
-          {inline(block.text, key)}
+          {inline(block.text, key, links)}
         </h4>
       );
 
     case 'h3':
       return (
         <h5 key={key} className="mt-4 text-xs font-semibold uppercase tracking-wide text-info">
-          {inline(block.text, key)}
+          {inline(block.text, key, links)}
         </h5>
       );
 
     case 'p':
       return (
         <p key={key} className="text-sm leading-relaxed text-content-secondary">
-          {inline(block.lines.join(' '), key)}
+          {inline(block.lines.join(' '), key, links)}
         </p>
       );
 
@@ -285,7 +359,7 @@ function renderBlock(block: Block, index: number): ReactNode {
           {block.items.map((item, n) => (
             <li key={n} className="flex gap-2 text-sm leading-relaxed text-content-secondary">
               <span aria-hidden="true" className="mt-1.5 size-1 shrink-0 rounded-full bg-accent/70" />
-              <span className="min-w-0">{inline(item, `${key}-${n}`)}</span>
+              <span className="min-w-0">{inline(item, `${key}-${n}`, links)}</span>
             </li>
           ))}
         </ul>
@@ -297,7 +371,7 @@ function renderBlock(block: Block, index: number): ReactNode {
           {block.items.map((item, n) => (
             <li key={n} className="flex gap-2 text-sm leading-relaxed text-content-secondary">
               <span className="shrink-0 font-mono text-xs font-semibold text-accent">{n + 1}.</span>
-              <span className="min-w-0">{inline(item, `${key}-${n}`)}</span>
+              <span className="min-w-0">{inline(item, `${key}-${n}`, links)}</span>
             </li>
           ))}
         </ol>
@@ -307,38 +381,36 @@ function renderBlock(block: Block, index: number): ReactNode {
       const [head, ...rest] = block.rows;
       if (!head) return null;
       return (
-        <div key={key} className="overflow-x-auto rounded border border-edge-subtle">
-          <table className="w-full min-w-max border-collapse text-xs">
-            <thead>
-              <tr className="bg-white/5">
-                {head.map((cell, n) => (
-                  <th
-                    key={n}
-                    className="border-b border-edge-subtle px-2 py-1.5 text-left font-semibold uppercase tracking-wide text-content-faint"
+        <ScrollTable key={key} columns={head.length}>
+          <thead>
+            <tr className="bg-white/5">
+              {head.map((cell, n) => (
+                <th
+                  key={n}
+                  className="border-b border-edge-subtle px-2 py-1.5 text-left font-semibold uppercase tracking-wide text-content-faint"
+                >
+                  {inline(cell, `${key}-h${n}`, links)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rest.map((row, r) => (
+              <tr key={r} className="odd:bg-white/[0.02]">
+                {row.map((cell, c) => (
+                  <td
+                    key={c}
+                    className={`border-b border-edge-subtle px-2 py-1.5 align-top ${
+                      c === 0 ? 'text-content-primary' : 'text-content-secondary'
+                    }`}
                   >
-                    {inline(cell, `${key}-h${n}`)}
-                  </th>
+                    {inline(cell, `${key}-${r}-${c}`, links)}
+                  </td>
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {rest.map((row, r) => (
-                <tr key={r} className="odd:bg-white/[0.02]">
-                  {row.map((cell, c) => (
-                    <td
-                      key={c}
-                      className={`border-b border-edge-subtle px-2 py-1.5 align-top ${
-                        c === 0 ? 'text-content-primary' : 'text-content-secondary'
-                      }`}
-                    >
-                      {inline(cell, `${key}-${r}-${c}`)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </ScrollTable>
       );
     }
 
@@ -350,7 +422,7 @@ function renderBlock(block: Block, index: number): ReactNode {
             {style.label}
           </div>
           <p className="text-xs leading-relaxed text-content-secondary">
-            {inline(block.text, key)}
+            {inline(block.text, key, links)}
           </p>
         </div>
       );
@@ -369,7 +441,8 @@ function renderBlock(block: Block, index: number): ReactNode {
 }
 
 /** Готовая статья: разметка → блоки → узлы. */
-export const HelpMarkup: React.FC<{ source: string }> = ({ source }) => {
+export const HelpMarkup: React.FC<{ source: string } & Omit<Links, 'seen'>> = ({ source, resolve, onLink }) => {
   const blocks = React.useMemo(() => parseHelpMarkup(source), [source]);
-  return <div className="space-y-3">{blocks.map(renderBlock)}</div>;
+  const links: Links = { resolve, onLink, seen: new Set() };
+  return <div className="space-y-3">{blocks.map((block, index) => renderBlock(block, index, links))}</div>;
 };

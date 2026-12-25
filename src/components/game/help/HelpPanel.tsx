@@ -4,78 +4,54 @@
  * Работает в двух местах одним и тем же компонентом: как боковая панель (`HelpPanel`) и как модалка на F1 (`HelpModal`).
  *
  * ОТКРЫВАЕТСЯ НА ПОИСКЕ (bigplan 73). Раньше на узкой панели первой стояла статья для новичка, а поиск прятался за
- * кнопкой «Оглавление и поиск»: сюда приходят с вопросом, а не читать с начала. Ищет `helpSearch.ts` — по словам, вместе
- * со справочниками; не нашлось — вопрос уходит черновиком в «Связь», а не теряется.
+ * кнопкой «Оглавление и поиск»: сюда приходят с вопросом, а не читать с начала. Ищет `helpSearch.ts` — по местам игры,
+ * справочникам и статьям; не нашлось — вопрос уходит черновиком в «Связь», а не теряется.
+ *
+ * ИЗ СТАТЬИ — В ИГРУ И ОБРАТНО (bigplan 77). Названное в статье место нажимается, а «‹» возвращает к той же строке той
+ * же статьи: что было открыто, перед уходом записывается в `uiStore.helpView`. Кнопка «?» в шапке раздела и F1
+ * открывают сразу статью об этом разделе (`sectionArticles.ts`).
  *
  * Слева оглавление с поиском, справа — либо статья, либо живой справочник (здания / ресурсы / технологии / политики),
  * который считается из игровых данных. На узкой ширине они сменяют друг друга: две колонки по 200px нечитаемы.
  */
 
-import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Book, MessageSquare, Search, X } from 'lucide-react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Book, Search, X } from 'lucide-react';
 import { EmptyState, Modal } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 import { HelpMarkup } from './HelpArticle';
 import { HELP_ENTRIES } from './articles';
 import { HELP_SECTIONS, isReference, type HelpEntry, type HelpReference } from './helpTypes';
-import { questionDraft, searchHelp, type CatalogItem, type HelpSearchResult } from './helpSearch';
-import { buildBuildingReference } from './buildingReference';
-import { buildResourceReference } from './resourceReference';
+import { canFollow, linkOf } from './helpLinks';
+import { firstPick, HelpResults, HelpRow, type HelpPick } from './HelpResults';
+import { sectionArticle } from './sectionArticles';
+import { askInContact, useHelpSearch } from './useHelpSearch';
 import { BuildingBrowser } from './BuildingBrowser';
 import { ResourceBrowser } from './ResourceBrowser';
 import { TechBrowser } from './TechBrowser';
 import { PolicyBrowser } from './PolicyBrowser';
 import { useGameStore } from '../../../features/gameStore';
-import { useUiStore } from '../../../features/uiStore';
-import { CHAPTERS, selectChapterPrestige } from '../../../core/constants/chapters';
-import { resourceLabel } from '../../../core/i18n/label';
-import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
+import { useUiStore, type HelpView } from '../../../features/uiStore';
+import { followGoalLink } from '../../../features/goalNavigation';
+import { selectChapterPrestige } from '../../../core/constants/chapters';
+import type { GoalTarget } from '../../../core/systems/goalLinks';
+import { useBackLayer } from '../../../hooks/useBackLayer';
 import { hasMouse } from '../../../utils/pointer';
 
 /** Что стоит в правой колонке модалки, пока ничего не выбрано: с этого начинается любая партия. */
 const DEFAULT_ENTRY_ID = 'quickstart';
 
-/** Черновик собственного диалога в «Связи» — тот же ключ, что у ContactPanel. */
-const OWN_DIALOG = 'own';
-
-const REFERENCE_OF: Record<CatalogItem['kind'], string> = { buildings: 'ref-buildings', resources: 'ref-resources' };
-
-/** Здание или ресурс в найденном: под названием сразу короткий ответ, ради которого часто и спрашивают. */
-type CatalogRow = CatalogItem & { note: string };
-
-function useCatalog(): CatalogRow[] {
-  const buildings = useGameStore((s) => s.buildings);
-  return useMemo(() => {
-    const resources = buildResourceReference({ buildings, baseCaps: BASE_RESOURCE_MAX }).map((f): CatalogRow => ({
-      kind: 'resources',
-      id: f.id,
-      name: f.label,
-      note: f.producedBy.length > 0
-        ? `Ресурс · делает ${f.producedBy.slice(0, 2).map((link) => link.buildingName).join(', ')}`
-        : 'Ресурс · здания его не делают',
-    }));
-    const facts = buildBuildingReference(buildings).map((f): CatalogRow => ({
-      kind: 'buildings',
-      id: f.id,
-      name: f.name,
-      note: f.production.length > 0
-        ? `Здание · выпускает: ${f.production.map((rate) => resourceLabel(rate.resource)).join(', ')}`
-        : 'Здание',
-    }));
-    return [...resources, ...facts];
-  }, [buildings]);
-}
-
-const ReferenceView: React.FC<{ kind: HelpReference['kind']; itemId: string | null; onShowAll: () => void }> = ({
-  kind,
-  itemId,
-  onShowAll,
-}) => {
+const ReferenceView: React.FC<{
+  kind: HelpReference['kind'];
+  itemId: string | null;
+  onShowAll: () => void;
+  onLink: (target: GoalTarget) => void;
+}> = ({ kind, itemId, onShowAll, onLink }) => {
   switch (kind) {
     case 'buildings':
-      return <BuildingBrowser onlyId={itemId ?? undefined} onShowAll={onShowAll} />;
+      return <BuildingBrowser onlyId={itemId ?? undefined} onShowAll={onShowAll} onLink={onLink} />;
     case 'resources':
-      return <ResourceBrowser onlyId={itemId ?? undefined} onShowAll={onShowAll} />;
+      return <ResourceBrowser onlyId={itemId ?? undefined} onShowAll={onShowAll} onLink={onLink} />;
     case 'technologies':
       return <TechBrowser />;
     case 'policies':
@@ -83,44 +59,8 @@ const ReferenceView: React.FC<{ kind: HelpReference['kind']; itemId: string | nu
   }
 };
 
-/**
- * Строка оглавления и найденного.
- *
- * Модульный компонент, а не вложенный в Contents: объявленный внутри, он пересоздавался бы на
- * каждом рендере, и React размонтировал бы весь список на каждое нажатие клавиши в поиске.
- */
-const ContentsItem: React.FC<{ title: string; note: string; active: boolean; onPick: () => void }> = ({
-  title,
-  note,
-  active,
-  onPick,
-}) => (
-  <button
-    type="button"
-    onClick={onPick}
-    className={`hud-touch w-full border-l-2 px-3 py-1.5 text-left text-xs transition-colors ${
-      active
-        ? 'border-accent bg-accent/10 text-accent'
-        : 'border-transparent text-content-secondary hover:bg-white/5'
-    }`}
-  >
-    <span className="block truncate text-sm font-medium">
-      <IconText>{title}</IconText>
-    </span>
-    <span className="block truncate text-content-faint">
-      <IconText>{note}</IconText>
-    </span>
-  </button>
-);
-
-interface View {
-  entryId: string;
-  /** Одно здание или один ресурс из справочника; null — весь справочник или статья. */
-  itemId: string | null;
-}
-
 /** Оглавление: разделы в порядке HELP_SECTIONS. */
-const Contents: React.FC<{ entries: readonly HelpEntry[]; view: View | null; onPick: (view: View) => void }> = ({
+const Contents: React.FC<{ entries: readonly HelpEntry[]; view: HelpPick | null; onPick: (view: HelpPick) => void }> = ({
   entries,
   view,
   onPick,
@@ -136,7 +76,7 @@ const Contents: React.FC<{ entries: readonly HelpEntry[]; view: View | null; onP
             {section.title}
           </div>
           {items.map((entry) => (
-            <ContentsItem
+            <HelpRow
               key={entry.id}
               title={entry.title}
               note={entry.summary}
@@ -150,70 +90,6 @@ const Contents: React.FC<{ entries: readonly HelpEntry[]; view: View | null; onP
   </div>
 );
 
-/** Найденное: сначала сам предмет вопроса из справочников, потом статьи, потом — куда спросить. */
-const Results: React.FC<{
-  found: HelpSearchResult;
-  notes: ReadonlyMap<string, string>;
-  view: View | null;
-  onPick: (view: View) => void;
-  onAsk: () => void;
-}> = ({ found, notes, view, onPick, onAsk }) => {
-  const { catalog, entries, later } = found;
-  const laterNote = later && (
-    <p className="px-3 py-2 text-xs text-content-muted">
-      Об этом есть статья «{later.title}» — она откроется в главе{' '}
-      {CHAPTERS.find((c) => c.prestigeRequired >= (later.prestigeRequired ?? 0))?.number}.
-    </p>
-  );
-
-  if (catalog.length === 0 && entries.length === 0) {
-    return (
-      <div className="py-1">
-        {laterNote}
-        <div className="space-y-3 px-3 py-2">
-          <p className="text-sm text-content-secondary">
-            {later ? 'Не об этом?' : 'Не нашлось.'} Спросите в «Связи» — там ответят на любой вопрос об игре.
-          </p>
-          <button type="button" className="btn btn-primary hud-touch" onClick={onAsk}>
-            <MessageSquare size={14} /> Спросить в «Связи»
-          </button>
-          <p className="text-xs text-content-muted">Ваш вопрос уже будет в поле письма. Отправите сами.</p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="py-1">
-      {catalog.map((item) => (
-        <ContentsItem
-          key={`${item.kind}:${item.id}`}
-          title={item.name}
-          note={notes.get(`${item.kind}:${item.id}`) ?? ''}
-          active={view?.itemId === item.id}
-          onPick={() => onPick({ entryId: REFERENCE_OF[item.kind], itemId: item.id })}
-        />
-      ))}
-      {entries.map((entry) => (
-        <ContentsItem
-          key={entry.id}
-          title={entry.title}
-          note={entry.summary}
-          active={view?.itemId === null && entry.id === view.entryId}
-          onPick={() => onPick({ entryId: entry.id, itemId: null })}
-        />
-      ))}
-      {laterNote}
-      <p className="px-3 py-2 text-xs text-content-muted">
-        Нет ответа?{' '}
-        <button type="button" className="place-link" onClick={onAsk}>
-          Спросить в «Связи»<span aria-hidden="true"> ▸</span>
-        </button>
-      </p>
-    </div>
-  );
-};
-
 /**
  * Сама справка без обёртки.
  *
@@ -223,33 +99,78 @@ const Results: React.FC<{
  * оглавления и ~110px на статью. Контейнерных запросов в проекте нет, поэтому режим задаёт
  * вызывающий, который единственный знает, сколько места он даёт.
  */
-export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () => void }> = ({
-  layout = 'split',
-  onLeave,
-}) => {
-  const [query, setQuery] = useState('');
-  const [view, setView] = useState<View | null>(null);
+export const HelpBrowser: React.FC<{
+  layout?: 'split' | 'stacked';
+  /** С чего начать: статья раздела или то, что читали перед уходом по ссылке. */
+  start?: Partial<HelpView> | null;
+  /** Окно на F1: ссылка закрывает его, а место в справке остаётся за «‹» панели. */
+  onLeave?: () => void;
+}> = ({ layout = 'split', start, onLeave }) => {
+  const [query, setQuery] = useState(start?.query ?? '');
+  const [view, setView] = useState<HelpPick | null>(
+    start?.entryId ? { entryId: start.entryId, itemId: start.itemId ?? null } : null,
+  );
   /** Там, где колонка одна: на экране оглавление или статья. */
-  const [showContents, setShowContents] = useState(true);
+  const [showContents, setShowContents] = useState(!start?.entryId);
+  /** Статью открыли из списка — «Назад» телефона сначала вернёт к нему. */
+  const [fromList, setFromList] = useState(false);
   const [mouse] = useState(hasMouse);
   const input = useRef<HTMLInputElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const startTop = useRef(start?.top ?? 0);
 
   const prestige = useGameStore(selectChapterPrestige);
-  const catalog = useCatalog();
-  const deferred = useDeferredValue(query);
-  const found = useMemo(
-    () => (deferred.trim() ? searchHelp({ query: deferred, entries: HELP_ENTRIES, catalog, prestige }) : null),
-    [deferred, catalog, prestige],
-  );
-  const notes = useMemo(() => new Map(catalog.map((row) => [`${row.kind}:${row.id}`, row.note])), [catalog]);
+  const { found, notes, search } = useHelpSearch(query);
   // Статьи о системах из будущих глав в оглавлении не показываются — как и сами системы.
   const visible = useMemo(() => HELP_ENTRIES.filter((entry) => prestige >= (entry.prestigeRequired ?? 0)), [prestige]);
   const active = HELP_ENTRIES.find((entry) => entry.id === (view?.entryId ?? DEFAULT_ENTRY_ID));
   const itemId = view?.itemId ?? null;
 
-  const pick = (next: View) => {
+  const stacked = layout === 'stacked';
+  useBackLayer(stacked && !showContents && fromList, () => setShowContents(true));
+
+  // Вернулись по «‹» — на ту же строку статьи, а не в её начало.
+  useLayoutEffect(() => {
+    if (startTop.current > 0 && body.current) body.current.scrollTop = startTop.current;
+    startTop.current = 0;
+  }, []);
+
+  /** Уходим в игру: запомнить, что читали и докуда. Из списка найденного — вернуть к нему, а не к статье рядом. */
+  const leave = (go: () => void, fromContents = false) => {
+    const ui = useUiStore.getState();
+    const here = fromContents
+      ? { entryId: null, itemId: null, query, top: 0 }
+      : { entryId: active?.id ?? null, itemId, query, top: body.current?.scrollTop ?? 0 };
+    if (onLeave) ui.openHelp(here);
+    else ui.keepHelpView(here);
+    go();
+    onLeave?.();
+  };
+
+  const pick = (next: GoalTarget | HelpPick) => {
+    if ('to' in next) {
+      leave(() => followGoalLink({ target: next }), true);
+      return;
+    }
     setView(next);
+    setFromList(true);
     setShowContents(false);
+  };
+
+  const follow = (target: GoalTarget) => {
+    // В окне на F1 статьи листают, не закрывая его; в панели переход к другой статье — такой же шаг, как в раздел.
+    if (target.to === 'help' && onLeave) {
+      setView({ entryId: target.article, itemId: target.item ?? null });
+      setShowContents(false);
+      return;
+    }
+    leave(() => followGoalLink({ target }));
+  };
+
+  const resolve = (name: string, before: string): GoalTarget | null => {
+    const link = linkOf(name, before);
+    if (!link || (link.target.to === 'help' && link.target.article === active?.id)) return null;
+    return canFollow(link, useGameStore.getState(), prestige) ? link.target : null;
   };
 
   const clear = () => {
@@ -257,21 +178,11 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
     input.current?.focus();
   };
 
-  const ask = () => {
-    const ui = useUiStore.getState();
-    ui.setContactDraft(OWN_DIALOG, questionDraft(ui.contactDrafts[OWN_DIALOG] ?? '', query));
-    onLeave?.();
-    ui.open('contact');
-  };
-
-  const stacked = layout === 'stacked';
-
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && found) {
-      const [item] = found.catalog;
-      const [entry] = found.entries;
-      if (item) pick({ entryId: REFERENCE_OF[item.kind], itemId: item.id });
-      else if (entry) pick({ entryId: entry.id, itemId: null });
+    if (e.key === 'Enter') {
+      const result = search(query);
+      const first = result && firstPick(result);
+      if (first) pick(first);
     }
     // В поле ввода горячие клавиши игры молчат, а раздел открылся сразу с фокусом в нём: Escape обязан работать и отсюда.
     if (e.key === 'Escape' && stacked) {
@@ -318,7 +229,7 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
               onKeyDown={onKeyDown}
               autoFocus={mouse && stacked}
               aria-label="Поиск по справке"
-              placeholder="Что ищете? Например: пластик"
+              placeholder="Что ищете? Например: звук"
               className="hud-touch w-full rounded border border-edge bg-surface-base py-2 pl-9 pr-9 text-sm text-content-primary placeholder-content-faint focus:border-accent focus:outline-none"
             />
             {query && (
@@ -336,7 +247,7 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {found ? (
-            <Results found={found} notes={notes} view={view} onPick={pick} onAsk={ask} />
+            <HelpResults found={found} notes={notes} view={view} onPick={pick} onAsk={() => leave(() => askInContact(query), true)} />
           ) : (
             <Contents entries={visible} view={view} onPick={pick} />
           )}
@@ -357,7 +268,7 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
         </button>
 
         {/* key: новая статья открывается с начала, а не с места, где бросили прежнюю. */}
-        <div key={`${view?.entryId}:${itemId}`} className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div ref={body} key={`${view?.entryId}:${itemId}`} className="min-h-0 flex-1 overflow-y-auto p-4">
           {active ? (
             <div className="mx-auto max-w-3xl space-y-4">
               {itemId === null && (
@@ -375,9 +286,10 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
                   kind={active.kind}
                   itemId={itemId}
                   onShowAll={() => setView({ entryId: active.id, itemId: null })}
+                  onLink={follow}
                 />
               ) : (
-                <HelpMarkup source={active.body} />
+                <HelpMarkup source={active.body} resolve={resolve} onLink={follow} />
               )}
             </div>
           ) : (
@@ -389,18 +301,28 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
   );
 };
 
-/** Модалка на F1 и на кнопку в интерфейсе. */
-export const HelpModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => (
-  <Modal open={isOpen} onClose={onClose} title="Справка" icon={<Book size={18} />} size="full" fixedHeight>
-    <div className="h-full min-h-0">
-      <HelpBrowser layout="split" onLeave={onClose} />
-    </div>
-  </Modal>
-);
+/** Модалка на F1 и на кнопку в интерфейсе. Открыт раздел — начинается со статьи о нём. */
+export const HelpModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
+  const [article] = useState(() => {
+    const ui = useUiStore.getState();
+    return sectionArticle(ui.section, ui);
+  });
+  return (
+    <Modal open={isOpen} onClose={onClose} title="Справка" icon={<Book size={18} />} size="full" fixedHeight>
+      <div className="h-full min-h-0">
+        <HelpBrowser layout="split" start={article ? { entryId: article } : null} onLeave={onClose} />
+      </div>
+    </Modal>
+  );
+};
 
 /** Раздел боковой панели. Панель узкая (~400px), поэтому здесь одна колонка с переключателем. */
-export const HelpPanel: React.FC = () => (
-  <div className="h-full min-h-0">
-    <HelpBrowser layout="stacked" />
-  </div>
-);
+export const HelpPanel: React.FC = () => {
+  // Только время: своё место панель записывает сама, и перерисовывать её от этого незачем.
+  const openedAt = useUiStore((s) => s.helpView?.at ?? 0);
+  return (
+    <div className="h-full min-h-0">
+      <HelpBrowser key={openedAt} layout="stacked" start={useUiStore.getState().helpView} />
+    </div>
+  );
+};

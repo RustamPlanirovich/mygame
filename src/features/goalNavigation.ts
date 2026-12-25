@@ -122,6 +122,12 @@ export function followGoalLink({ target, stayOnGrid = false }: Pick<GoalLink, 't
     case 'ecology':
       ui.openEcology();
       return;
+    case 'help':
+      ui.openHelp({ entryId: target.article, itemId: target.item ?? null });
+      return;
+    case 'settings':
+      ui.openSettings(target.tab);
+      return;
     case 'section':
       ui.open(target.section);
   }

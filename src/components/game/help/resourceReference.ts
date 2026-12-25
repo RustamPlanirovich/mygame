@@ -15,6 +15,7 @@ import { D } from '../../../core/math/format';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { MARKET_BASE_PRICES_BY_RESOURCE, TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import { resourceIcon } from '../../../core/i18n/label';
+import { buildingWaste } from '../../../core/systems/pollution';
 
 /**
  * Группы ресурсов. Порядок повторяет порядок появления в игре, а не алфавит: справочником
@@ -172,6 +173,8 @@ export interface ResourceFacts {
 
   /** Кто производит этот ресурс. */
   producedBy: ResourceLink[];
+  /** Отходы: их делают не нарочно, и в паспорте выпуска их нет. */
+  byproduct: boolean;
   /** Кто потребляет его как вход. */
   consumedBy: ResourceLink[];
   /** В чьей стоимости постройки он участвует. */
@@ -213,6 +216,7 @@ export function buildResourceReference(input: ResourceReferenceInput): ResourceF
       price: price ? D(price) : null,
       tradeable: tradeable.has(resource),
       producedBy: [],
+      byproduct: resource === 'waste' || resource === 'radioactive_waste',
       consumedBy: [],
       usedInCostOf: [],
       totalProduction: ZERO,
@@ -234,6 +238,15 @@ export function buildResourceReference(input: ResourceReferenceInput): ResourceF
       if (!amount) continue;
       const value = D(amount);
       if (value.lte(0)) continue;
+      const facts = ensure(resource);
+      facts.producedBy.push({ buildingId: b.id, buildingName: b.name, amount: value });
+      facts.totalProduction = facts.totalProduction.add(value);
+    }
+
+    // «Мусор: здания его не делают» — неправда: его даёт каждый завод, просто не строкой выпуска (bigplan 77).
+    const { waste, radioactive } = buildingWaste(b);
+    for (const [resource, value] of [['waste', waste], ['radioactive_waste', D(radioactive)]] as const) {
+      if (value.lte(0) || b.production?.[resource]) continue;
       const facts = ensure(resource);
       facts.producedBy.push({ buildingId: b.id, buildingName: b.name, amount: value });
       facts.totalProduction = facts.totalProduction.add(value);
