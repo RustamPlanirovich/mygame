@@ -24,6 +24,8 @@
  */
 
 import type Decimal from 'break_eternity.js';
+import type { TileJobs } from './construction';
+import { jobEndsAt } from './jobs';
 import { isCleanWave, type WaveRun } from './waveThreat';
 
 export const BASE_TURRET_ID = 'turret_mk1';
@@ -113,6 +115,41 @@ export function countBaseDefense(
     { id: BASE_TURRET_ID, count: turrets },
     { id: BASE_SHIELD_ID, count: shields },
   ];
+}
+
+/**
+ * Работы, которые к моменту `at` ещё не кончатся. Прогноз волны считал только стоящее: поставил три турели на
+ * шестнадцать секунд, до волны тридцать — а «Бой» писал «Не выдержит», и рука тянулась ставить ещё (bigplan 77).
+ */
+export function jobsPast(jobs: TileJobs | undefined, at: number): TileJobs | undefined {
+  if (!jobs || !Object.values(jobs).some((job) => jobEndsAt(job) <= at)) return jobs;
+  return Object.fromEntries(Object.entries(jobs).filter(([, job]) => jobEndsAt(job) > at));
+}
+
+export interface DefenseWorks {
+  turrets: number;
+  shields: number;
+  /** Когда встанет последнее из них. */
+  readyAt: number;
+  /** Сколько встанет до волны: их прогноз уже считает. */
+  inTime: number;
+}
+
+/** Турели и щиты, которые строятся или улучшаются: в бою их пока нет. `null` — таких нет. */
+export function defenseWorks(
+  { tiles, tileDisabled, tileJobs }: { tiles: Record<string, string>; tileDisabled?: Record<string, boolean>; tileJobs?: TileJobs },
+  nextWaveAt: number,
+): DefenseWorks | null {
+  const works: DefenseWorks = { turrets: 0, shields: 0, readyAt: 0, inTime: 0 };
+  for (const [key, job] of Object.entries(tileJobs ?? {})) {
+    const id = tiles[key];
+    if ((id !== BASE_TURRET_ID && id !== BASE_SHIELD_ID) || tileDisabled?.[key]) continue;
+    if (id === BASE_TURRET_ID) works.turrets++;
+    else works.shields++;
+    works.readyAt = Math.max(works.readyAt, jobEndsAt(job));
+    if (jobEndsAt(job) <= nextWaveAt) works.inTime++;
+  }
+  return works.turrets + works.shields > 0 ? works : null;
 }
 
 const ratio = (part: Decimal, whole: Decimal): number => {

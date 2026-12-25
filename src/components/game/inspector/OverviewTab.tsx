@@ -28,6 +28,7 @@ import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/b
 import { baseTileProblem, type RosterProblem } from '../../../core/systems/buildingRoster';
 import { capacityText, cultureText, currencyText, defenseText, outputText } from '../../../core/systems/buildingOutput';
 import { demolishMessage, downgradeMessage, formatRefund } from '../../../core/systems/confirmTexts';
+import { defenseLossNote } from '../../../core/systems/defenseHelp';
 import { jobProgress } from '../../../core/systems/construction';
 import { PASSPORT_FORCE, defenseForce, passportGap } from '../../../core/systems/defenseForce';
 import { strayBuildingText } from '../../../core/systems/defensePlacement';
@@ -138,13 +139,17 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       );
       const agreed = await askDestruction({
         title: `Снести «${building.name}»?`,
-        message: demolishMessage({
-          name: building.name,
-          level,
-          evolution: evolutionLevel,
-          refund: plan.refund,
-          refundCredits: plan.refundCredits,
-        }),
+        message: [
+          // Последняя турель перед волной — первой строкой (bigplan 77). На платформе бой свой.
+          state.galaxies.activePlatformId ? null : defenseLossNote(state, [tileKey]),
+          demolishMessage({
+            name: building.name,
+            level,
+            evolution: evolutionLevel,
+            refund: plan.refund,
+            refundCredits: plan.refundCredits,
+          }),
+        ].filter(Boolean).join('\n'),
         confirmText: 'Снести',
         type: 'alert',
       });

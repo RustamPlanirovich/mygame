@@ -27,7 +27,7 @@ describe('первая оборона готова', () => {
 describe('волна у базы', () => {
   const forecast = (over: Partial<NextWave>): NextWave => ({
     chapter: 2, threat: 3, power: 1.2, share: 1, armed: true,
-    outcome: { leaked: 5, total: 10, hullLost: 78.4 }, verdict: 'breaks', ...over,
+    hullLost: 78.4, verdict: 'breaks', ...over,
   });
   const base = { turrets: 1, shields: 0, fleetLine: '' };
 
@@ -41,6 +41,9 @@ describe('волна у базы', () => {
     expect(notice.type).toBe('attack');
     expect(notice.message).toContain('корпус потеряет около 79');
     expect(notice.message).toContain('Сейчас турелей 1, щитов 0.');
+    // «Впритык» — не поражение: заголовок не спорит ни с шапкой, ни со своим же текстом (bigplan 77).
+    expect(notice.title).toContain('не удержит');
+    expect(baseWaveNotice(forecast({ verdict: 'leaks', hullLost: 12 }), base)!.title).toContain('впритык');
   });
 
   it('пустая база: сказано, что поставить; корабли — уже оборона', () => {

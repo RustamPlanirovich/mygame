@@ -156,7 +156,7 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         {facts.combat && (
           <StatRow
             label="Огонь"
-            value={`${formatNumber(facts.combat.dps)} DPS за ${formatNumber(
+            value={`${formatNumber(facts.combat.dps)}/с за ${formatNumber(
               facts.combat.energyPerSecond,
             )} ⚡/с (только во время волны)`}
             tone="text-danger"
@@ -165,9 +165,9 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         {facts.defense && (
           <StatRow
             label="Щит"
-            value={`+${formatNumber(facts.defense.shieldMaxHp)} HP, регенерация ${formatNumber(
+            value={`держит ${formatNumber(facts.defense.shieldMaxHp)} урона, восстанавливает ${formatNumber(
               facts.defense.shieldRegenPerSecond,
-            )} HP/с за ${formatNumber(facts.defense.energyPerSecond)} ⚡/с`}
+            )}/с за ${formatNumber(facts.defense.energyPerSecond)} ⚡/с`}
             tone="text-info"
           />
         )}
@@ -250,8 +250,8 @@ const BuildingRow: React.FC<{
     if (energyOut) parts.push(`+${formatNumber(energyOut.amount)} ⚡/с`);
     const other = facts.production.filter((e) => e.resource !== 'energy');
     if (other.length > 0) parts.push(rateList(other.slice(0, 2)));
-    if (facts.combat) parts.push(`${formatNumber(facts.combat.dps)} DPS`);
-    if (facts.defense) parts.push(`+${formatNumber(facts.defense.shieldMaxHp)} HP щита`);
+    if (facts.combat) parts.push(`урон ${formatNumber(facts.combat.dps)}/с`);
+    if (facts.defense) parts.push(`щит ${formatNumber(facts.defense.shieldMaxHp)}`);
     if (facts.researchPointsPerSecond) parts.push(`${facts.researchPointsPerSecond} ОИ/с`);
     if (facts.influencePerSecond) parts.push(`влияние ${facts.influencePerSecond}/с`);
     if (facts.creditsPerSecond) parts.push(`${facts.creditsPerSecond} ₡/с`);

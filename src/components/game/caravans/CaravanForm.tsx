@@ -25,7 +25,7 @@ import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import { aggregatePolicyEffects } from '../../../core/production/policyEffects';
 import { caravanArrivalChance, caravanCapacity, caravanSeconds, overCapacity } from '../../../core/systems/caravanBattle';
 import { orderShip } from '../../../core/systems/fleetBattle';
-import { fleetPosts } from '../../../core/systems/fleetStatus';
+import { fleetPosts, shipTitle, strongestFirst } from '../../../core/systems/fleetStatus';
 import { formatRemaining } from '../../../core/systems/jobs';
 import { totalTransportFuel } from '../../../core/systems/transportFuel';
 import { useGameStore } from '../../../features/gameStore';
@@ -200,7 +200,7 @@ export function CaravanForm() {
     if (escort) assignShip(escort.id, sent[sent.length - 1].id);
     setInput({});
     setEscortId('');
-    notify.success(escort ? `Караван отправлен, охрана — «${escort.name}»` : 'Караван отправлен');
+    notify.success(escort ? `Караван отправлен, охрана — ${shipTitle(escort)}` : 'Караван отправлен');
   };
 
   const reason =
@@ -298,12 +298,13 @@ export function CaravanForm() {
           <span className="text-content-muted">Охрана</span>
           <select value={escort?.id ?? ''} onChange={(e) => setEscortId(e.target.value)} className={FIELD}>
             <option value="">Без охраны</option>
-            {ships.map((ship) => {
+            {/* Тип — первым, сильные — выше: по имени «CSS Guardian-485» не понять, корвет это или дредноут (bigplan 77). */}
+            {strongestFirst(ships).map((ship) => {
               const post = posts.find((p) => p.id === ship.assignedTo)?.name;
               const docked = ship.status === 'repairing';
               return (
                 <option key={ship.id} value={ship.id} disabled={docked}>
-                  {ship.name}, ур. {ship.level} — {docked ? 'в доке' : post && !ship.onCall ? `пост: ${post}` : 'в резерве'}
+                  {shipTitle(ship)}, ур. {ship.level} — {docked ? 'в доке' : post && !ship.onCall ? `пост: ${post}` : 'в резерве'}
                 </option>
               );
             })}
@@ -312,7 +313,7 @@ export function CaravanForm() {
       )}
       {escort && (
         <p className="text-content-muted">
-          Пока караван в пути, «{escort.name}» защищает только его, потом {homeName ? `вернётся на пост: ${homeName}` : 'уйдёт в резерв'}.
+          Пока караван в пути, {shipTitle(escort)} защищает только его, потом {homeName ? `вернётся на пост: ${homeName}` : 'уйдёт в резерв'}.
         </p>
       )}
 

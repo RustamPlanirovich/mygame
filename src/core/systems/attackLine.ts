@@ -7,41 +7,32 @@
  */
 
 import { formatPoints } from './confirmTexts';
-import { currentWave, type NextWave, type NextWaveInput } from './waveForecast';
+import { currentWave, type NextWaveInput, type WaveOutlook } from './waveForecast';
+
+export type WaveTone = 'calm' | 'warning' | 'danger';
+
+const TONE = { holds: 'calm', leaks: 'warning', breaks: 'danger' } as const satisfies Record<WaveOutlook['verdict'], WaveTone>;
+
+/**
+ * Чем кончится волна — рядом с отсчётом и в бою одними словами и одним цветом (bigplan 77): «ВОЛНА 1:39 · держим».
+ * Отсчёт был жёлтым и когда база держит с запасом, и когда впритык, а ответ прятался в подсказке, которой на телефоне нет.
+ */
+export function waveOutcome({ verdict, hullLost }: Pick<WaveOutlook, 'verdict' | 'hullLost'>): { text: string; tone: WaveTone } {
+  return { text: verdict === 'holds' ? 'держим' : `корпус −${formatPoints(Math.ceil(hullLost))}`, tone: TONE[verdict] };
+}
 
 export interface AttackLine {
   text: string;
-  tone: 'calm' | 'danger';
+  tone: WaveTone;
   /** До конца выпуска врагов; ноль — летят последние. */
   secondsLeft: number;
-  holds: boolean;
 }
 
 /** `null` — базу никто не атакует. */
 export function attackLine(state: NextWaveInput, now: number): AttackLine | null {
   const wave = currentWave(state, now);
   if (!wave) return null;
-  const { secondsLeft, hullLost, holds } = wave;
-  const left = state.combat.enemies.length;
-  const when = secondsLeft > 0 ? `${secondsLeft}с` : `врагов ${left}`;
-  const outcome = state.combat.baseHp.lte(0)
-    ? 'корпус разбит'
-    : holds
-      ? 'держим'
-      : `корпус −${formatPoints(Math.ceil(hullLost))}`;
-  return { text: `Атака · ${when} · ${outcome}`, tone: holds ? 'calm' : 'danger', secondsLeft, holds };
-}
-
-/**
- * Чем кончится следующая волна — теми же словами рядом с отсчётом (bigplan 77): «ВОЛНА 1:39 · держим». Отсчёт был
- * жёлтым и когда база держит с запасом, и когда впритык, а ответ прятался в подсказке, которой на телефоне нет.
- * Больше, чем у корпуса есть, потерять нельзя.
- */
-export function waveOutcome({ verdict, outcome }: Pick<NextWave, 'verdict' | 'outcome'>, hullMax: number): {
-  text: string;
-  tone: 'calm' | 'warning' | 'danger';
-} {
-  if (verdict === 'holds') return { text: 'держим', tone: 'calm' };
-  const lost = formatPoints(Math.ceil(Math.min(hullMax, outcome.hullLost)));
-  return { text: `корпус −${lost}`, tone: verdict === 'breaks' ? 'danger' : 'warning' };
+  const when = wave.secondsLeft > 0 ? `${wave.secondsLeft}с` : `врагов ${state.combat.enemies.length}`;
+  const { text, tone } = state.combat.baseHp.lte(0) ? { text: 'корпус разбит', tone: 'danger' as const } : waveOutcome(wave);
+  return { text: `Атака · ${when} · ${text}`, tone, secondsLeft: wave.secondsLeft };
 }

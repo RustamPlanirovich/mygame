@@ -4,8 +4,9 @@ import { useGameStore } from '../../features/gameStore';
 import type { Ship } from '../gameTypes';
 import { D } from '../math/format';
 import { BASE_SHIELD_ID, BASE_TURRET_ID } from './baseDefenseStatus';
-import { defenseOptions, idleShips } from './defenseHelp';
+import { defenseLossNote, defenseOptions, idleShips, shipForPlatform } from './defenseHelp';
 import { BASE_POST, assignShipTo } from './fleetBattle';
+import { formatMultiplier } from '../math/format';
 import { heldPower, waveEnergyShare } from './waveForecast';
 
 const S = () => useGameStore.getState();
@@ -69,5 +70,50 @@ describe('чем помочь обороне', () => {
     useGameStore.setState((s) => ({ resources: { ...s.resources, energy: { ...s.resources.energy, amount: D(0) } } }));
     expect(waveEnergyShare(S())).toBe(0);
     expect(optionOf('turret')).toBeUndefined();
+  });
+
+  it('на кнопке — цена и срок настоящей постройки (bigplan 77)', () => {
+    const { credits, seconds } = optionOf('turret') as { credits: { toNumber(): number }; seconds: number };
+    expect(credits.toNumber()).toBeGreaterThan(0);
+    expect(seconds).toBeGreaterThan(1);
+  });
+});
+
+describe('корабль для платформы (bigplan 77)', () => {
+  const fleet = (ships: Ship[]) => useGameStore.setState((s) => ({ fleet: { ...s.fleet, ships, autoDefend: true } }));
+
+  it('есть резерв — из него, и базу это не касается', () => {
+    fleet([assignShipTo(ship('a'), BASE_POST), ship('b')]);
+    expect(shipForPlatform(S())).toMatchObject({ ship: { id: 'b' }, baseHeld: null });
+  });
+
+  it('резерва нет — сильнейший с базы, и названо, сколько она удержит без него', () => {
+    fleet([assignShipTo(ship('a'), BASE_POST), assignShipTo({ ...ship('b'), dps: D(900) }, BASE_POST), assignShipTo(ship('c'), 'p')]);
+    const { ship: chosen, baseHeld } = shipForPlatform(S())!;
+    expect(chosen.id).toBe('b');
+    fleet(S().fleet.ships.map((s) => (s.id === 'b' ? assignShipTo(s, 'p') : s)));
+    expect(heldPower(S())).toBeCloseTo(baseHeld!, 9);
+  });
+
+  it('все в доке или у других платформ — послать некого', () => {
+    fleet([{ ...assignShipTo(ship('a'), BASE_POST), status: 'repairing' }, assignShipTo(ship('b'), 'p')]);
+    expect(shipForPlatform(S())).toBeNull();
+  });
+});
+
+describe('снос обороны (bigplan 77)', () => {
+  it('без последних турелей волну не отбить — сказано, сколько база удержит', () => {
+    base(8);
+    const keys = Object.keys(S().grid.tiles);
+    const note = defenseLossNote(S(), keys)!;
+    base(0);
+    expect(note).toContain(`Без них база держит до ${formatMultiplier(heldPower(S()))}`);
+  });
+
+  it('хватает и оставшихся, или сносят не оборону — ни слова', () => {
+    base(20);
+    expect(defenseLossNote(S(), ['0,0'])).toBeNull();
+    useGameStore.setState((s) => ({ grid: { ...s.grid, tiles: { '0,0': 'warehouse_mk1' } } }));
+    expect(defenseLossNote(S(), ['0,0'])).toBeNull();
   });
 });

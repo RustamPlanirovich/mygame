@@ -5715,6 +5715,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             type: 'success',
             title: '🚀 Корабль готов',
             message: `${SHIP_DEFINITIONS[shipType].name} присоединился к флоту.`,
+            section: 'fleet',
           });
         }
         nextFleet = {

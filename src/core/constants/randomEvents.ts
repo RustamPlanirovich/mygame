@@ -87,7 +87,8 @@ export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
     weight: 10,
     minInterval: 15 * 60 * 1000, // 15 минут
     title: '🏴‍☠️ Пиратский рейд',
-    descriptionTemplate: 'Пираты атаковали вашу базу! Потеряно: {resourcesLost}.',
+    // Не «атаковали базу»: рейд идёт мимо обороны, и рядом с «Выдержит без потерь» выглядел ошибкой прогноза (bigplan 77).
+    descriptionTemplate: 'Пираты перехватили груз на пути к базе: {resourcesLost}. Турели и корабли от таких налётов не защищают.',
     icon: '🏴‍☠️',
     soundEffect: 'alarm',
   },

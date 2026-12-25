@@ -237,6 +237,11 @@ const WAVE_BADGE = {
   danger: 'badge badge-danger',
   alarm: 'badge badge-danger animate-pulse',
 } as const;
+/** Те же ступени, что до волны: задетый корпус — жёлтым, а не красным, как разбитый (bigplan 77). */
+const ATTACK_BADGE = { calm: 'badge badge-info', warning: 'badge badge-warning', danger: 'badge badge-danger animate-pulse' } as const;
+const ATTACK_WORD = { calm: 'Оборона держит', warning: 'Оборона впритык: корпус задет', danger: 'Оборона не держит' } as const;
+/** Пока прогноза нет, отсчёт спокоен до последних минут: жёлтая рамка с первой секунды партии пугала зря (bigplan 77). */
+const WAVE_NEAR_SECONDS = 180;
 
 interface TopBarProps {
   /** Телефон: ₡/с раньше науки, без кнопки «Склад» — она на нижней полосе. */
@@ -404,7 +409,7 @@ export function TopBar({ compact = false }: TopBarProps) {
     [now, platform === null, activeEnemies, waveActive],
   );
   const threat = attack
-    ? { label: attack.text, cls: `badge ${attack.tone === 'danger' ? 'badge-danger animate-pulse' : 'badge-info'}` }
+    ? { label: attack.text, cls: ATTACK_BADGE[attack.tone] }
     : activeEnemies > 0
       ? { label: `АТАКА ×${activeEnemies}`, cls: 'badge badge-danger animate-pulse' }
       : waveActive
@@ -659,9 +664,10 @@ export function TopBar({ compact = false }: TopBarProps) {
   /*
    * Красным — когда расчёт говорит, что корпус пробьют; пока расчёта нет, красная последняя минута. Мигает только она.
    */
-  const ahead = upcoming && waveOutcome(upcoming, combat.baseMaxHp.toNumber());
+  const ahead = upcoming && waveOutcome(upcoming);
   const lastMinute = waveCountdown !== null && waveCountdown <= 60;
-  const waveTone = ahead ? (ahead.tone === 'danger' && lastMinute ? 'alarm' : ahead.tone) : lastMinute ? 'alarm' : 'warning';
+  const near = waveCountdown !== null && waveCountdown <= WAVE_NEAR_SECONDS;
+  const waveTone = ahead ? (ahead.tone === 'danger' && lastMinute ? 'alarm' : ahead.tone) : lastMinute ? 'alarm' : near ? 'warning' : 'calm';
 
   // Забег карты дня: полчаса на счёт, и часы обязаны быть на виду, а не только в разделе (bigplan 71).
   const daily = useGameStore((s) => s.daily);
@@ -738,7 +744,7 @@ export function TopBar({ compact = false }: TopBarProps) {
           className="hud-alarm flex h-full items-center px-2"
           {...hint(
             'attack',
-            `Идёт атака\n${attack ? (attack.holds ? 'Оборона держит' : 'Оборона не держит') : 'Враги у цели'}${
+            `Идёт атака\n${attack ? ATTACK_WORD[attack.tone] : 'Враги у цели'}${
               hullGone ? `\nКорпус разбит: выпуск базы меньше на ${hullLoss}%` : ''
             }`,
             combatOpen ? toSection('combat') : undefined,
