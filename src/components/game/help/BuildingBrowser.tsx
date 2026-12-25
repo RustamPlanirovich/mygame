@@ -202,7 +202,7 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         )}
         {(facts.opens.length > 0 || !facts.unlockTechName) && (
           <StatRow
-            label={facts.unlockTechName ? 'И ещё нужно' : 'Открывает'}
+            label={facts.unlockTechName ? 'И ещё нужно' : 'Чем открыть'}
             value={facts.opens.length > 0 ? facts.opens.join(', ') : 'ничего не нужно, есть с начала партии'}
           />
         )}
