@@ -233,9 +233,8 @@ export function GuildMembers({
 
       {isLeader && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-edge pt-3">
-          <span className="text-xs text-content-muted">
-            Чтобы уйти самому, передайте лидерство офицеру.
-          </span>
+          {/* Одному передавать некому: выход один — роспуск. */}
+          {!alone && <span className="text-xs text-content-muted">Чтобы уйти самому, передайте лидерство офицеру.</span>}
           <button
             type="button"
             className="btn btn-danger hud-touch"

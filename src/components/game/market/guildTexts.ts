@@ -41,10 +41,14 @@ export const freeVaultCredits = (credits: VaultBalanceDTO, loadedAt: number): st
 export const exactCredits = (amount: string): string =>
   D(amount).lt(1e15) ? Number(amount).toLocaleString('ru-RU', { maximumFractionDigits: 6 }) : formatExactAmount(amount);
 
+/** «+0» читалось поломкой: за взнос в уже богатую казну опыта и правда нет. */
+const depositXpText = (xp: number | null) =>
+  xp === null ? '' : xp > 0 ? ` Опыт гильдии: +${xp}.` : ' Опыта гильдии он не прибавит: его дают в основном сделки.';
+
 /** `xp` — сколько опыта прибавит взнос; null — правила ещё не пришли. Ждали «втрое больше денег — втрое больше опыта». */
 export const depositQuestion = (amount: string, guildName: string, xp: number | null) => ({
   title: `Внести ${exactCredits(amount)} ₡ в казну «${guildName}»?`,
-  message: `Вернуть взнос нельзя, даже если вы выйдете из гильдии.${xp === null ? '' : ` Опыт гильдии: +${xp}.`}`,
+  message: `Вернуть взнос нельзя, даже если вы выйдете из гильдии.${depositXpText(xp)}`,
   confirmText: 'Внести',
 });
 

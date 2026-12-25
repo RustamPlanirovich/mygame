@@ -10,18 +10,20 @@ import { useMarketStore } from '../../features/marketStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { PlaceLink } from './PlaceLink';
 
-export function GuildBoostLine({ kind, className = '' }: { kind: GuildBoostKind; className?: string }) {
+/** `alone` — рядом нет числа, частью которого было бы усиление: «в том числе» повисло бы в воздухе. */
+export function GuildBoostLine({ kind, alone = false, className = '' }: { kind: GuildBoostKind; alone?: boolean; className?: string }) {
   const now = useNowTicker(30_000);
   // Список усилений лежит вне стора и меняется вместе с гильдией — на неё и подписаны.
   useMarketStore((s) => s.myGuild);
   const boosts = guildBoostsOf(useGameStore.getState());
   const until = guildBoostUntil(boosts, kind, now);
   if (until === null) return null;
-  const strength = GUILD_BOOST_INFO[kind].unit(guildBoostStrengthText(guildBoostStrength(boosts, kind, now)));
+  const info = GUILD_BOOST_INFO[kind];
+  const strength = guildBoostStrengthText(guildBoostStrength(boosts, kind, now));
   return (
     <span className={`block ${className}`}>
       <PlaceLink target={{ to: 'guild', tab: 'mine' }}>
-        в том числе гильдия {strength}, ещё {formatTimeLeft(until, now)}
+        {alone ? `Гильдия: ${info.effect(strength)}` : `в том числе гильдия ${info.unit(strength)}`}, ещё {formatTimeLeft(until, now)}
       </PlaceLink>
     </span>
   );

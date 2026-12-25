@@ -5,7 +5,7 @@
  * искали её в «Чате» и «Профиле». «Торговцы» переехали вместе с ней: это место среди людей, а не торговля; названы они были
  * «Лидерами», и там искали рейтинг гильдий (bigplan 77).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { missedLinked } from '../../core/systems/noticeLog';
 import { useGameStore } from '../../features/gameStore';
 import { useMarketStore } from '../../features/marketStore';
@@ -54,8 +54,17 @@ export function GuildSection() {
   // Без гильдии «Моя» пуста: сразу список, куда вступить.
   const tab: GuildTabId = asked === 'mine' && known && !myGuild ? 'find' : asked;
 
+  // Создали гильдию внизу «Найти» — «Моя» открывалась с середины: прокрутка оставалась от прежней вкладки.
+  const topRef = useRef<HTMLDivElement>(null);
+  const shownTab = useRef(tab);
+  useEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    topRef.current?.scrollIntoView({ block: 'start' });
+  }, [tab]);
+
   return (
-    <div className="p-3">
+    <div ref={topRef} className="p-3">
       <Tabs items={myGuild || !known ? TABS : TABS.slice(1)} value={tab} onChange={setTab} className="mb-3" />
       {error && (
         <div className="mb-3">

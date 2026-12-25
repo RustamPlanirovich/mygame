@@ -135,7 +135,8 @@ export function GuildFind() {
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
   const [tag, setTag] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  // Где нажали, там и отказ: у формы создания он вставал над списком гильдий, и на телефоне его не было видно.
+  const [error, setError] = useState<{ at: 'list' | 'form'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Поиск идёт сам, через треть секунды после последней буквы; дальше список обновляется раз в полминуты.
@@ -149,7 +150,7 @@ export function GuildFind() {
   }, [fetchGuilds, query]);
 
   /** Вступили или создали — сразу показываем свою гильдию. Отказ — словами, а не кодом сервера. */
-  const enter = async (action: Promise<guildApi.GuildActionResult>) => {
+  const enter = async (at: 'list' | 'form', action: Promise<guildApi.GuildActionResult>) => {
     setBusy(true);
     setError(null);
     const result = await action;
@@ -157,7 +158,7 @@ export function GuildFind() {
       await fetchMyGuild();
       setTab('mine');
     } else {
-      setError(result.error ?? null);
+      setError({ at, text: result.error ?? 'Не получилось. Попробуйте ещё раз.' });
       // Отказ значит, что список на экране устарел: места заняли или приём закрыли.
       void fetchGuilds(query.trim());
     }
@@ -169,9 +170,9 @@ export function GuildFind() {
 
   return (
     <div className="space-y-3">
-      {error && (
+      {error?.at === 'list' && (
         <Alert tone="danger" onDismiss={() => setError(null)}>
-          {error}
+          {error.text}
         </Alert>
       )}
 
@@ -206,7 +207,7 @@ export function GuildFind() {
             busy={busy}
             bannedUntil={bans.find((ban) => ban.guildId === guild.id)?.until}
             now={now}
-            onJoin={() => void enter(guildApi.joinGuild(guild.id))}
+            onJoin={() => void enter('list', guildApi.joinGuild(guild.id))}
           />
         ))}
         {open.length === 0 && (
@@ -244,10 +245,15 @@ export function GuildFind() {
             <ActionButton
               tone="primary"
               reason={busy ? 'Создаём…' : createProblem(name, tag)}
-              onClick={() => void enter(guildApi.createGuild(name.trim(), tag))}
+              onClick={() => void enter('form', guildApi.createGuild(name.trim(), tag))}
             >
               Создать гильдию
             </ActionButton>
+            {error?.at === 'form' && (
+              <Alert tone="danger" onDismiss={() => setError(null)}>
+                {error.text}
+              </Alert>
+            )}
           </div>
         </Fold>
       )}

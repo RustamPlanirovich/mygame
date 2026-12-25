@@ -38,8 +38,10 @@ describe('Взнос в казну', () => {
     const question = depositQuestion('100000', 'Дальняя связь', 0);
     expect(question.title.replace(/\s/g, ' ')).toBe('Внести 100 000 ₡ в казну «Дальняя связь»?');
     expect(question.message).toContain('Вернуть взнос нельзя');
-    // Ноль — тоже ответ: ждали, что взнос поднимет уровень.
-    expect(question.message).toContain('Опыт гильдии: +0.');
+    // Ноль — тоже ответ: ждали, что взнос поднимет уровень. Но словами: «+0» читалось поломкой.
+    expect(question.message).toContain('Опыта гильдии он не прибавит');
+    expect(question.message).not.toContain('+0');
+    expect(depositQuestion('100000', 'Г', 10).message).toContain('Опыт гильдии: +10.');
     expect(depositQuestion('1', 'Г', null).message).not.toContain('Опыт');
   });
 });

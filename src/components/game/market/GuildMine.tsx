@@ -61,7 +61,9 @@ function LevelProgress({ guild, rules }: { guild: TradeGuildDTO; rules: GuildRul
               </li>
             ))}
         </ul>
-        <p className="mt-1 text-xs text-content-muted">Слева — номер уровня и сколько нужно опыта. Зелёные уже открыты.</p>
+        <p className="mt-1 text-xs text-content-muted">
+          Слева — номер уровня и сколько нужно опыта.{guild.level > 1 && ' Зелёные уже открыты.'}
+        </p>
       </Fold>
     </div>
   );
