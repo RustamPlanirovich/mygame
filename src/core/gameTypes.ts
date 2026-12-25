@@ -1675,6 +1675,8 @@ export interface GameState {
   // Repeatable research system (Phase 3 - infinitely.md)
   /** Внести часть цены следующего уровня; внесено всё — уровень поднимается этим же действием. */
   fundRepeatableResearch: (researchId: RepeatableResearchId, want: Partial<Record<RepeatableFundKey, Decimal>>) => void;
+  /** Поднять до `levels` уровней разом; каждый — на полную цену. */
+  raiseRepeatableResearch: (researchId: RepeatableResearchId, levels: number) => void;
   // Building evolution system (Phase 4 - infinitely.md)
   evolveBuildingAt: (coord: GridCoord) => void;
   // Procedural galaxies (Phase 5 - infinitely.md)

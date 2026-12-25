@@ -7,7 +7,7 @@ import { D } from '../math/format';
 import { setTuningOverrides } from '../tuning/tuning';
 import { getTotalRepeatableBonuses, isExoticResource } from '../../utils/repeatableResearchHelpers';
 import {
-  canFundRepeatable, emptiedBy, payRepeatable, planRepeatablePayment, repeatableEffectText, repeatableLines,
+  canFundRepeatable, emptiedBy, payRepeatable, planRepeatablePayment, repeatableBulk, repeatableEffectText, repeatableLines,
   repeatablePrice, type RepeatableFunds,
 } from './repeatableFunding';
 
@@ -49,6 +49,33 @@ describe('кому можно вносить', () => {
     expect(canFundRepeatable('neural_networks', state({ map: 'map_creative' })).reason).toContain('Творческом режиме');
     expect(canFundRepeatable('neural_networks', state({ level: 125 })).reason).toContain('125');
     expect(canFundRepeatable('neural_networks', state({ level: 125, ascensions: 2 })).ok).toBe(true);
+  });
+});
+
+describe('несколько уровней за раз (bigplan 77)', () => {
+  const id = 'neural_networks';
+  const at = (research: RepeatableResearchState, ascensionCount = 1) =>
+    ({ ascension: { ascensionCount }, repeatableResearch: research }) as unknown as GameState;
+  const priceOf = (levels: number[], key: keyof RepeatableFunds) =>
+    levels.reduce((sum, level) => sum + repeatablePrice(id, level)[key]!.toNumber(), 0);
+  const [key] = Object.keys(repeatablePrice(id, 0)) as [keyof RepeatableFunds];
+
+  it('цена — сумма цен уровней за вычетом внесённого; на следующий уже не хватает', () => {
+    const paid = { ...empty, funds: { [id]: { [key]: D(1) } } };
+    const budget = priceOf([0, 1, 2], key) - 1;
+    const stock = (k: keyof RepeatableFunds) => (k === key ? D(budget) : D(1e30));
+    const { levels, cost, next } = repeatableBulk(at(paid), id, stock, Infinity);
+    expect(levels).toBe(3);
+    expect(cost[key]!.toNumber()).toBe(budget);
+    expect(next.researches[id]).toBe(3);
+    expect(next.funds[id]).toBeUndefined();
+    expect(repeatableBulk(at(paid), id, (k) => (k === key ? D(budget - 1) : D(1e30)), Infinity).levels).toBe(2);
+  });
+
+  it('не больше, чем просили, и не выше предела круга', () => {
+    expect(repeatableBulk(at(empty), id, plenty, 10).levels).toBe(10);
+    expect(repeatableBulk(at({ ...empty, researches: { [id]: 124 } }), id, plenty, 10).levels).toBe(1);
+    expect(repeatableBulk(at({ ...empty, researches: { [id]: 125 } }), id, plenty, 10)).toMatchObject({ levels: 0, cost: {} });
   });
 });
 

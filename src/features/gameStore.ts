@@ -120,7 +120,7 @@ import {
 import { describeGrantedReward, describeOverflow, energyWithinRoom, settleResourceReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses } from '../utils/repeatableResearchHelpers';
-import { canFundRepeatable, payRepeatable, planRepeatablePayment, repeatableLines, repeatableStock } from '../core/systems/repeatableFunding';
+import { canFundRepeatable, payRepeatable, planRepeatablePayment, repeatableBulk, repeatableLines, repeatableStock } from '../core/systems/repeatableFunding';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
@@ -9152,6 +9152,35 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
 
     // Уведомление — после set(), а не внутри него.
+    if (raisedTo !== null) {
+      get().addNotification({
+        type: 'success',
+        title: '🔬 Исследование завершено',
+        message: `«${REPEATABLE_RESEARCHES[researchId].name}»: уровень ${raisedTo}.`,
+      });
+    }
+  },
+
+  // Несколько уровней одним нажатием (bigplan 77): сколько выйдет и во что обойдётся, решает repeatableBulk.
+  raiseRepeatableResearch: (researchId, want) => {
+    let raisedTo: number | null = null;
+    set((state) => {
+      raisedTo = null;
+      if (!canFundRepeatable(researchId, state).ok) return state;
+      const { levels, cost, next } = repeatableBulk(state, researchId, (key) => repeatableStock(state, key), want);
+      const { quantumPoints = D(0), ...price } = cost;
+      const paid = levels > 0 ? payFromBase(purseOf(state), price) : null;
+      if (!paid) return state;
+      raisedTo = next.researches[researchId] ?? null;
+      return {
+        ...pursePatch(state, paid),
+        prestige: {
+          ...state.prestige,
+          availableQuantumPoints: state.prestige.availableQuantumPoints - quantumPoints.toNumber(),
+        },
+        repeatableResearch: next,
+      };
+    });
     if (raisedTo !== null) {
       get().addNotification({
         type: 'success',
