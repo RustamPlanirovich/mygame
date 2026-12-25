@@ -244,8 +244,8 @@ export function TuningRow({
           {changed && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
           <span className="min-w-0 break-words">{param.label}</span>
         </div>
-        {/* На телефоне пояснение переносится: дочитать обрезанное наведением там нельзя. */}
-        <div className="text-3xs text-content-faint md:truncate" title={param.hint ? `${param.hint}\n${param.key}` : param.key}>
+        {/* Пояснение переносится: обрезанным терялось значение по умолчанию — оно стоит последним. */}
+        <div className="break-words text-3xs text-content-faint" title={param.hint ? `${param.hint}\n${param.key}` : param.key}>
           {context ? `${context} · ` : ''}
           {param.hint ? `${param.hint} · ` : ''}
           по умолчанию: {formatTuningValue(param, param.default)}

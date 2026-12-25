@@ -41,7 +41,8 @@ export function auditSummary({ action, details }: Pick<AuditEntry, 'action' | 'd
       return `«${text(d.before)}» → «${text(d.name)}»`;
     case 'player.grant':
       if (d.applied) return describeApplied(d as { applied: Record<string, GrantChange>; clamped?: string[] }, resourceLabel) + note(d);
-      return `${requestedText(d.requested)}${note(d)}`.trim();
+      // В очередь ушло столько; сколько начислилось на самом деле, скажет следующая запись — склад бывает полон.
+      return `${requestedText(d.requested).replace('Начислено', 'Отправлено игроку')}${note(d)}`.trim();
     case 'player.grant_applied':
       if (!d.applied) return '';
       return describeGrant(

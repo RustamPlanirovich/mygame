@@ -8,7 +8,7 @@ import { Alert, Fold, Meter, Panel, SkeletonRows, Stat } from '../ui';
 import { askConfirm } from '../../features/confirmStore';
 import { useAdminActions, useAdminStore, type MaintenanceKind } from '../../features/adminStore';
 import { getServerStatus, type AdminRole, type ServerStatus } from '../../utils/adminApi';
-import { formatBytes, formatDuration, formatFull, formatInt, formatWhen } from '../../utils/adminFormat';
+import { formatAbsolute, formatBytes, formatDuration, formatFull, formatInt, formatWhen } from '../../utils/adminFormat';
 import { backupState } from './serverState';
 
 const TASKS: readonly { kind: MaintenanceKind; title: string; about: string; confirm: string }[] = [
@@ -114,7 +114,7 @@ export function AdminServer({ viewerRole }: { viewerRole: AdminRole }) {
               {status.disk && <Meter value={used} max={status.disk.totalBytes} tone={tight ? 'danger' : 'info'} />}
             </div>
             <Stat label="База" value={formatBytes(status.databaseBytes)} />
-            <Stat label="Работает без перезапуска" value={formatDuration(up)} hint={<span title={formatFull(status.startedAt)}>с {formatWhen(status.startedAt)}</span>} />
+            <Stat label="Работает без перезапуска" value={formatDuration(up)} hint={<span title={formatFull(status.startedAt)}>с {formatAbsolute(status.startedAt)}</span>} />
             <Stat
               label="Версия игры"
               value={status.build.commit?.slice(0, 7) ?? 'неизвестна'}

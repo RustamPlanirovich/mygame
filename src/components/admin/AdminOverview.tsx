@@ -98,6 +98,9 @@ const TABLE_LABELS: Record<string, string> = {
   contact_messages: 'Сообщения «Связи»',
   tile_visual_presets: 'История правок игры',
   player_notices: 'Уведомления игроков',
+  market_sim_state: 'Состояние биржи',
+  market_vault: 'Сейфы биржи',
+  p2p_loans: 'Займы между игроками',
   users: 'Счета игроков',
 };
 
@@ -139,7 +142,7 @@ export function AdminOverview({ viewerRole }: { viewerRole: AdminRole }) {
           <PlayersStat label="Играли" value={players.playedToday} status="today" />
           <PlayersStat label="Новых игроков" value={players.registeredToday} status="new" tone="accent" />
           <PlayersStat label="Сейчас в сети" value={players.onlineNow} status="online" tone="accent" />
-          <PlayersStat label="Заблокировано" value={players.banned} status="banned" tone="danger" />
+          <PlayersStat label="Заблокированы" value={players.banned} status="banned" tone="danger" />
         </div>
       </Panel>
 

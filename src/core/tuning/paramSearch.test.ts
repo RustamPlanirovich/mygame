@@ -3,6 +3,7 @@ import { listTuningParams } from './tuning';
 import { matchesWords, searchParams, searchWords } from './paramSearch';
 import '../systems/construction';
 import '../constants/maps';
+import '../constants/policies';
 import '../systems/pollution';
 import '../../utils/happinessCalculator';
 
@@ -24,6 +25,7 @@ describe('поиск числа по смыслу', () => {
   it('названное так в подписи стоит раньше совпавшего с пояснением', () => {
     const labels = found('цена зданий').map((p) => p.label);
     expect(labels[0]).toMatch(/^Цена/);
+    expect(labels.indexOf('Множитель цены зданий')).toBeGreaterThan(labels.lastIndexOf('Цена зданий на этой планете'));
   });
 
   it('ищутся все слова сразу, а не любое из них', () => {

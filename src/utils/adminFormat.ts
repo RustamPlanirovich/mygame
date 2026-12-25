@@ -144,7 +144,9 @@ export function formatAmount(value: string | number | null | undefined, maxRawLe
   for (const [threshold, suffix] of SCALE) {
     if (abs >= threshold) {
       const scaled = num / threshold;
-      return `${scaled.toFixed(scaled < 10 ? 2 : scaled < 100 ? 1 : 0)} ${suffix}`;
+      const digits = Math.abs(scaled) < 10 ? 2 : Math.abs(scaled) < 100 ? 1 : 0;
+      // Дробь — через запятую, как и у небольших чисел рядом: «2.88 тыс.» над «290,89» читалось как две разные записи.
+      return `${scaled.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${suffix}`;
     }
   }
   if (Number.isInteger(num)) return num.toLocaleString('ru-RU');

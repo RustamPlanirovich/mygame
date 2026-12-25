@@ -672,7 +672,7 @@ export function AdminPlayerDetail({
                   <KeyValue label="ID">
                     <Num>#{player.id}</Num>
                   </KeyValue>
-                  <KeyValue label="E-mail" title={player.email}>
+                  <KeyValue label="Почта" title={player.email}>
                     {player.email}
                   </KeyValue>
                   <KeyValue label="Имя в игре" title={player.name}>
@@ -701,12 +701,13 @@ export function AdminPlayerDetail({
                 <div className="divider" />
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Stat label="Оборот" value={formatAmount(player.totalVolume)} hint={player.totalVolume} />
+                  <Stat label="Оборот" value={`${formatAmount(player.totalVolume)} ₡`} />
                   <Stat
-                    label="Сделки"
-                    value={`${formatInt(player.successfulTrades)}/${formatInt(player.totalTrades)}`}
+                    label="Сделок на бирже"
+                    value={formatInt(player.totalTrades)}
+                    hint={player.totalTrades > 0 ? `удачных: ${formatInt(player.successfulTrades)}` : undefined}
                   />
-                  <Stat label="Оборот для VIP" value={formatAmount(player.vipVolume)} hint={player.vipVolume} />
+                  <Stat label="Оборот для VIP" value={`${formatAmount(player.vipVolume)} ₡`} />
                   <Stat label="Заявок на бирже" value={formatInt(player.openOrderCount)} />
                 </div>
 

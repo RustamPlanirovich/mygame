@@ -25,7 +25,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Alert, ErrorBoundary, Modal, Tabs, type TabItem } from '../ui';
-import { useAdminActions, useAdminStore } from '../../features/adminStore';
+import { useAdminActions } from '../../features/adminStore';
 import {
   adminAuthLostText,
   getAdminAuthLost,
@@ -78,8 +78,6 @@ export function AdminPanel({
   const [authLost, setAuthLost] = useState<AdminAuthLostReason | null>(null);
   const actions = useAdminActions();
 
-  const playersTotal = useAdminStore((s) => s.playersTotal);
-  const announcementCount = useAdminStore((s) => s.announcements.length);
   const questions = useContactStore((s) => s.threads.filter((t) => t.waiting > 0).length);
 
   // Подписка на потерю сессии. Флаг проверяется и сразу: токен мог умереть,
@@ -143,19 +141,10 @@ export function AdminPanel({
       icon: <MessageCircle size={13} />,
       badge: questions > 0 ? questions : undefined,
     },
-    {
-      id: 'players',
-      label: TAB_LABELS.players,
-      icon: <Users size={13} />,
-      badge: playersTotal > 0 ? playersTotal : undefined,
-    },
+    // Число на вкладке означает одно: «ждёт вас». Сколько всего игроков, написано на самой вкладке.
+    { id: 'players', label: TAB_LABELS.players, icon: <Users size={13} /> },
     { id: 'audit', label: TAB_LABELS.audit, icon: <History size={13} /> },
-    {
-      id: 'announcements',
-      label: TAB_LABELS.announcements,
-      icon: <Megaphone size={13} />,
-      badge: announcementCount > 0 ? announcementCount : undefined,
-    },
+    { id: 'announcements', label: TAB_LABELS.announcements, icon: <Megaphone size={13} /> },
     { id: 'tiles', label: TAB_LABELS.tiles, icon: <MapIcon size={13} /> },
     { id: 'ai', label: TAB_LABELS.ai, icon: <BrainCircuit size={13} /> },
     { id: 'server', label: TAB_LABELS.server, icon: <Server size={13} /> },

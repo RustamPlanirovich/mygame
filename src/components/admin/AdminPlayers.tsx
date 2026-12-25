@@ -93,7 +93,7 @@ export function AdminPlayers({ viewerId = null }: { viewerId?: number | null }) 
           <select
             value={query.limit}
             onChange={(e) => actions.setPlayersQuery({ limit: Number(e.target.value) })}
-            className="rounded-md px-2 py-1.5 text-xs"
+            className="w-20 rounded-md px-2 py-1.5 text-xs"
             aria-label="Размер страницы"
           >
             {PAGE_SIZES.map((size) => (

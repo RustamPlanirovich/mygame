@@ -192,7 +192,7 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
               {busy ? 'Подождите…' : 'Проверить'}
             </button>
             {saved?.hasKey && (
-              <button type="button" className="btn-danger btn-xs order-last ml-auto" disabled={busy} onClick={forget}>
+              <button type="button" className="btn btn-xs order-last ml-auto text-danger" disabled={busy} onClick={forget}>
                 Удалить ключ
               </button>
             )}

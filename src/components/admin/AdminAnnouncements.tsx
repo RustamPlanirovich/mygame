@@ -228,7 +228,7 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
               </select>
             </Field>
 
-            <Field label="Показывать до" hint="пусто — висит, пока игрок не закроет его или вы не удалите">
+            <Field label="Показывать до" hint="необязательно">
               <input
                 type="datetime-local"
                 value={form.expiresAt}
@@ -236,6 +236,9 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
                 className="rounded-md px-2 py-1.5 text-xs"
               />
             </Field>
+            {form.expiresAt === '' && (
+              <p className="text-2xs text-content-faint">Без срока объявление висит, пока игрок его не закроет или вы не удалите.</p>
+            )}
 
             {canSubmit && (
               <div className="space-y-1">

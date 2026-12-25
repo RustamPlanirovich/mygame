@@ -119,6 +119,8 @@ const SECRET_KEY_RE = /pass|pwd|token|secret|authorization|credential/i;
 function redact(value, depth = 0) {
   if (depth > 6) return '[too deep]';
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => redact(v, depth + 1));
+  // Date — объект без собственных полей: в журнал он попадал как {} (bigplan 77).
+  if (value instanceof Date) return value.toISOString();
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {

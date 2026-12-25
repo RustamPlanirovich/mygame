@@ -29,6 +29,7 @@ describe('журнал словами', () => {
       action: 'player.grant',
       details: { requested: { 'currency.credits': '1000', 'resources.steel': '-50' }, note: 'за найденную ошибку' },
     });
+    expect(text).toMatch(/^Отправлено игроку/);
     expect(text).toContain('Причина: за найденную ошибку');
     expect(text.toLowerCase()).toContain('сталь');
     expect(text).not.toContain('steel');

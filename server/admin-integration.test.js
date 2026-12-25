@@ -159,7 +159,8 @@ describe.skipIf(!url)('Админка — PostgreSQL', () => {
       expect(vault.rows[0].v).toBe(0);
       expect((await db.query('SELECT save_type FROM game_save WHERE user_id = $1', [ann.id])).rows).toEqual([{ save_type: 'auto' }]);
       expect((await db.query('SELECT title FROM player_notices WHERE player_id = $1', [ann.id])).rows).toEqual([{ title: 'Партия возвращена к прежней версии' }]);
-      expect((await lastAudit('player.save_restored')).target_user_id).toBe(ann.id);
+      const logged = await lastAudit('player.save_restored');
+      expect([logged.target_user_id, Number.isNaN(Date.parse(logged.details.versionAt))]).toEqual([ann.id, false]);
     });
 
     it('чужая версия по номеру не открывается', async () => {

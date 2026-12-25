@@ -46,18 +46,19 @@ export function matchesWords(text: string, words: readonly (readonly string[])[]
   return words.every((starts) => starts.some((start) => have.some((word) => word.startsWith(start))));
 }
 
-/** Найденное: сначала то, что названо так в подписи, затем — где совпало только с разделом или пояснением. */
+/** Найденное: сначала названное ровно этим словом («Цена всех зданий»), затем с ним в подписи, затем — в разделе или пояснении. */
 export function searchParams(params: readonly TuningParam[], query: string): TuningParam[] {
   const words = searchWords(query);
   if (words.length === 0) return [];
   // Ключ пишут точно и целиком — его ищем как строку, а не по словам.
   const key = query.trim().toLowerCase();
+  const byStart: TuningParam[] = [];
   const byLabel: TuningParam[] = [];
   const byRest: TuningParam[] = [];
   for (const p of params) {
     const text = typeof p.default === 'string' ? p.default : '';
-    if (matchesWords(p.label, words)) byLabel.push(p);
+    if (matchesWords(p.label, words)) (words.some((starts) => matchesWords(split(p.label)[0], [starts])) ? byStart : byLabel).push(p);
     else if (p.key.toLowerCase().includes(key) || matchesWords([p.label, p.section, p.group, p.hint, text].join(' '), words)) byRest.push(p);
   }
-  return [...byLabel, ...byRest];
+  return [...byStart, ...byLabel, ...byRest];
 }
