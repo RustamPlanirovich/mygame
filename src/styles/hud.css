@@ -1165,6 +1165,14 @@ body[data-hud] {
     flex-direction: row;
     align-items: flex-end;
   }
+  /* Сжимается строка, а не кнопка: рядом с открытой панелью конец строки уходил под неё. */
+  .hud-corner > * {
+    flex-shrink: 0;
+  }
+  .hud-corner > :last-child {
+    min-width: 0;
+    flex-shrink: 1;
+  }
 }
 /* Телефон боком с открытой панелью: на плашку и карточку вместе высоты нет, плашка важнее. */
 @media (max-height: 480px) {
@@ -1262,15 +1270,6 @@ body[data-hud] {
   .hud-topbar-row--low .hud-pins,
   .hud-topbar-row--low .hud-pins > * {
     height: 40px;
-  }
-}
-/* Узкий телефон: «Мегаструктуры» шире своей кнопки. */
-@media (max-width: 379px) {
-  .hud-menu-item {
-    gap: 4px;
-    padding-inline: 5px 3px;
-    font-size: 11px;
-    letter-spacing: -0.01em;
   }
 }
 @media (max-height: 500px) {

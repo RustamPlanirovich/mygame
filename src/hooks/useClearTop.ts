@@ -8,6 +8,9 @@ const MEASURE_MS = 250;
 /** Плашки, важнее которых на карте ничего нет: платформа с «← На базу» и тревога. */
 const NOTICES = '[data-map-notice] > *';
 
+/** Сами карточки цели и списка, а не их колонка: она нажатий не берёт, и сообщения ложились поверх цели. */
+const GUIDE_CARDS = '.hud-guide > *';
+
 /** Где на карте стоит то, на что нельзя ложиться. */
 function obstaclesOn(map: Element, selector: string): ViewRect[] {
   const found = [...map.querySelectorAll(selector)]
@@ -35,7 +38,7 @@ export function useClearTop(active: boolean) {
       const self = ref.current;
       const map = self?.closest('.hud-map');
       if (!self || !map) return;
-      setTop(clearTop(self.getBoundingClientRect(), obstaclesOn(map, `.hud-guide, ${NOTICES}`), TOP_PX, GAP_PX));
+      setTop(clearTop(self.getBoundingClientRect(), obstaclesOn(map, `${GUIDE_CARDS}, ${NOTICES}`), TOP_PX, GAP_PX));
     };
     measure();
     const id = setInterval(measure, MEASURE_MS);
