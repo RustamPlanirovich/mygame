@@ -39,6 +39,7 @@ const TITLE: Record<string, string> = {
   neutral: 'Обычное место',
   warning: 'Место не из лучших',
   unpowered: 'Здесь работать не будет',
+  vein: 'Здесь жила',
   critical: 'Здесь строить нельзя',
 };
 

@@ -23,11 +23,12 @@ import type {
   ResearchTabId,
 } from '../../features/uiStore';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
+import { STEP_VEIN } from './mapFocus';
 import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
 export type GoalTarget =
-  /** Каталог: здание первой строкой и в рамке. */
-  | { to: 'building'; buildingId: string }
+  /** Каталог: здание первой строкой и в рамке. `near` — ставить его рядом с этой жилой: карта к ней и подъедет. */
+  | { to: 'building'; buildingId: string; near?: DepositType }
   /** Каталог на вкладке. */
   | { to: 'catalog'; category: BuildPanelCategory }
   /** Свободная клетка с жилой. */
@@ -70,7 +71,7 @@ const catalogAll = show({ to: 'catalog', category: 'all' });
 
 /** Шаги, у которых раздела мало. Остальные ведут в раздел, названный самим шагом. */
 const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
-  energy: () => show({ to: 'building', buildingId: 'generator_mk1' }),
+  energy: () => show({ to: 'building', buildingId: 'generator_mk1', near: STEP_VEIN.energy }),
   mining: () => show({ to: 'deposit', deposit: 'ore', buildingId: 'miner_mk1' }),
   chains: () => catalogAll,
   processing: (s) =>

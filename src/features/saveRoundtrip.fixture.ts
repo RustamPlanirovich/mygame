@@ -134,6 +134,7 @@ export function fullGameState(now: number): LoadedGameState {
       cameraX: 11,
       cameraY: 12,
       cameraZoom: 1.7,
+      cameraCenter: { px: 512.5, py: 384.25 },
       ...extra,
     });
 

@@ -71,3 +71,21 @@ export const keepCenter = (
   before: { w: number; h: number },
   after: { w: number; h: number },
 ): { x: number; y: number } => ({ x: cam.x + (after.w - before.w) / 2, y: cam.y + (after.h - before.h) / 2 });
+
+/** Точка поля под серединой экрана: в отличие от сдвига камеры, одна и та же на телефоне и на компьютере (bigplan 77). */
+export const viewCenter = (cam: { x: number; y: number; zoom: number }, view: { w: number; h: number }): { px: number; py: number } => ({
+  px: (view.w / 2 - cam.x) / cam.zoom,
+  py: (view.h / 2 - cam.y) / cam.zoom,
+});
+
+/** Видно ли в свободной части хоть одну из точек поля. */
+export const seesAny = (
+  cam: { x: number; y: number; zoom: number },
+  free: ViewRect,
+  points: Iterable<{ px: number; py: number }>,
+): boolean => {
+  for (const { px, py } of points) {
+    if (isInside({ x: px * cam.zoom + cam.x, y: py * cam.zoom + cam.y }, free)) return true;
+  }
+  return false;
+};

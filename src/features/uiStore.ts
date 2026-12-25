@@ -102,6 +102,9 @@ interface UiState {
   /** Клетка, о которой спрашивает окно «здесь здание работать не будет»; null — окна нет. */
   pendingPlacement: { x: number; y: number } | null;
   setPendingPlacement: (pos: { x: number; y: number } | null) => void;
+  /** Здание, отложенное, пока игрок ставит ему генератор, и клетка, для которой его брали (bigplan 77). */
+  handReturn: { buildingId: string; x: number; y: number } | null;
+  setHandReturn: (handReturn: { buildingId: string; x: number; y: number } | null) => void;
 
   /** Какая вкладка открыта внутри раздела «Рынок». */
   marketTab: MarketTabId;
@@ -260,6 +263,8 @@ export const useUiStore = create<UiState>((set) => ({
 
   pendingPlacement: null,
   setPendingPlacement: (pendingPlacement) => set({ pendingPlacement }),
+  handReturn: null,
+  setHandReturn: (handReturn) => set((state) => (state.handReturn === handReturn ? state : { handReturn })),
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),

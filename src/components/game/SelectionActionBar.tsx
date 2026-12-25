@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { demolitionCostOf, demolitionOptionsOf, useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { isBuildingDisableable } from '../../core/constants/buildingCategories';
@@ -18,12 +19,14 @@ import { D, formatTime } from '../../core/math/format';
 import { bulkSkipNote, bulkUpgradeLabel, cannotStopNote } from '../../core/systems/bulkTexts';
 import { formatRefundRange } from '../../core/systems/confirmTexts';
 import { planDemolition } from '../../core/systems/demolition';
+import { energyAfterDemolition, energyWarning } from '../../core/systems/demolitionEnergy';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../core/systems/deposits';
 import { shortageOf } from '../../core/systems/placement';
 import { shortageNote } from '../../core/systems/priceWait';
 import { planBulkUpgrade, type BulkUpgradePlan } from '../../core/systems/upgradePlan';
 import { useBackLayer } from '../../hooks/useBackLayer';
-import { usePanelFullscreen } from '../../hooks/usePanelFullscreen';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { LOW_SCREEN, usePanelFullscreen } from '../../hooks/usePanelFullscreen';
 import { PriceLine } from './build/BuildRow';
 import { useActiveGrid } from './inspector/useActiveGrid';
 
@@ -75,6 +78,13 @@ export function SelectionActionBar() {
   const clearSelectedTiles = useUiStore((s) => s.clearSelectedTiles);
   const panelOpen = useUiStore((s) => s.section !== null);
   const fullscreen = usePanelFullscreen();
+  /*
+   * Телефон боком: полоса в четыре ряда закрывала карту целиком, и снять лишнее было нельзя (bigplan 77). Там она в один
+   * ряд, а цены открывает «Цены»: `data-brief` прячет всё, что ниже первого ряда, кроме выбора режима.
+   */
+  const low = useMediaQuery(LOW_SCREEN);
+  const [costsOpen, setCostsOpen] = useState(false);
+  const touch = useMediaQuery('(hover: none)');
 
   // Выделяют клетки той сетки, что на экране: на платформе панель считала здания базы (п. 49).
   const { grid, platformId } = useActiveGrid();
@@ -83,6 +93,12 @@ export function SelectionActionBar() {
   // Улучшение и на платформе оплачивается складом базы (аудит 12.2026, п. 49).
   const resources = useGameStore((s) => s.resources);
   const credits = useGameStore((s) => s.currency.credits);
+  const flows = useGameStore((s) => s.energyFlow.tiles);
+  const energyRates = useGameStore(
+    useShallow(({ energyProduction, energyConsumption, energyDemonRent, energyOther }) => ({
+      energyProduction, energyConsumption, energyDemonRent, energyOther,
+    })),
+  );
   const removeBuildingsAt = useGameStore((s) => s.removeBuildingsAt);
   const setBuildingsDisabled = useGameStore((s) => s.setBuildingsDisabled);
   const upgradeBuildingsAt = useGameStore((s) => s.upgradeBuildingsAt);
@@ -90,6 +106,7 @@ export function SelectionActionBar() {
   const [confirming, setConfirming] = useState(false);
   // Вопрос относился к прежнему набору: снятое Esc выделение оставляло его висеть для следующего.
   useEffect(() => setConfirming(false), [selectedTiles]);
+  useEffect(() => setCostsOpen(false), [selectedTiles.length === 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Выделение — просто координаты: на другой сетке под ними стоят другие здания.
   const lastPlatformId = useRef(platformId);
@@ -140,19 +157,25 @@ export function SelectionActionBar() {
   const refund = formatRefundRange(plan, most);
   const notes = [bulkSkipNote(one), cannotStopNote(built.map((k) => tiles[k]), buildings, isBuildingDisableable)].filter(Boolean);
 
+  // Энергобаланс есть только у базы: на платформе своя сеть.
+  const energyLoss = platformId ? undefined : energyWarning(energyAfterDemolition(energyRates, flows, plan.keys));
   const demolish = () => {
     removeBuildingsAt(coords(plan.keys));
     clearSelectedTiles();
   };
 
   return (
-    // Тот же слой, что у остальных плашек над картой: с открытой панелью он уже на её ширину. Отступ снизу —
-    // как у полосы «в руке»: ниже лежит строка ИКАРа.
+    // Тот же слой, что у остальных плашек над картой: с открытой панелью он уже на её ширину. Место —
+    // как у полосы «в руке»: над строкой ИКАРа (.hud-dock).
     <div className="hud-free z-30">
-      <div className="absolute inset-x-3 bottom-28 flex justify-center md:bottom-16">
+      <div className="hud-dock flex justify-center">
         <section
           aria-label="Выделенные здания"
-          className="pointer-events-auto w-full min-w-0 space-y-1.5 rounded-md border border-warning/50 bg-surface-2/95 px-3 py-2 text-[12px] leading-snug text-content-secondary shadow-elev-3 md:w-auto md:max-w-[640px]"
+          data-map-dock=""
+          data-brief={low && !confirming && !costsOpen ? '' : undefined}
+          className={`hud-select pointer-events-auto w-full min-w-0 space-y-1.5 rounded-md border border-warning/50 bg-surface-2/95 px-3 text-[12px] leading-snug text-content-secondary shadow-elev-3 ${
+            low ? 'py-1' : 'py-2 md:w-auto md:max-w-[640px]'
+          }`}
         >
           {confirming ? (
             <>
@@ -167,6 +190,7 @@ export function SelectionActionBar() {
                   `, за ${plan.ruined.keys.length} на выработанной жиле — ${percent(RUIN_REFUND_MIN)}–${percent(RUIN_REFUND_MAX)}`}
                 .
               </p>
+              {energyLoss && <p className="text-warning">{energyLoss}</p>}
               <p className="text-content-muted">
                 Излишек сверх вместимости склада пропадёт.
                 {evolved > 0 && ` Эволюция (${evolved} ${plural(evolved, 'здание', 'здания', 'зданий')}) пропадёт без возврата.`}
@@ -182,20 +206,31 @@ export function SelectionActionBar() {
             </>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="hud-select-row flex flex-wrap items-center gap-2">
                 <p className="mr-1 flex-1 whitespace-nowrap text-sm font-semibold text-content-primary md:flex-none">
-                  Выделено <span className="tabular-nums">{built.length}</span>
+                  {!low && 'Выделено '}
+                  <span className="tabular-nums">{built.length}</span>
                 </p>
+                {low && (
+                  <button
+                    type="button"
+                    className={`hud-select-costs ${BUTTON}`}
+                    aria-expanded={costsOpen}
+                    onClick={() => setCostsOpen(!costsOpen)}
+                  >
+                    Цены
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Снять выделение"
                   title="Снять выделение (Esc)"
                   onClick={clearSelectedTiles}
-                  className="icon-btn hud-touch h-9 w-9 shrink-0 md:order-last md:h-8 md:w-8"
+                  className="hud-select-close icon-btn hud-touch h-9 w-9 shrink-0 md:order-last md:h-8 md:w-8"
                 >
                   <X size={18} />
                 </button>
-                <div className="flex w-full flex-wrap items-center gap-1.5 md:w-auto md:gap-2">
+                <div className="hud-select-actions flex w-full flex-wrap items-center gap-1.5 md:w-auto md:gap-2">
                   <button
                     type="button"
                     className={`${BUTTON} btn-primary`}
@@ -230,7 +265,7 @@ export function SelectionActionBar() {
                   )}
                   <button
                     type="button"
-                    className={`${BUTTON} btn-danger ml-auto md:ml-4`}
+                    className={`hud-select-demolish ${BUTTON} btn-danger ml-auto md:ml-4`}
                     disabled={plan.keys.length === 0}
                     onClick={() => setConfirming(true)}
                   >
@@ -241,6 +276,7 @@ export function SelectionActionBar() {
               <UpgradeCost steps={1} plan={one} />
               <UpgradeCost steps={5} plan={five} />
               {notes.length > 0 && <p className="text-content-muted">{notes.join('. ')}.</p>}
+              {touch && <p className="text-content-muted">Касание здания — добавить его или убрать.</p>}
             </>
           )}
         </section>

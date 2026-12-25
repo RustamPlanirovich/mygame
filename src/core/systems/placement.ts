@@ -10,7 +10,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { Building, GridCoord, GridState, ResourceType } from '../gameTypes';
+import type { Building, DepositType, GridCoord, GridState, ResourceType } from '../gameTypes';
 import { depositLabel, resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
 import { canPlaceOnGrid } from './defensePlacement';
@@ -86,6 +86,18 @@ export interface PlacementInput extends Shortage {
   rewardWaiting?: boolean;
   blueprintOwned: boolean;
   cultureOpen: boolean;
+}
+
+/** Живая жила, которую здание закроет собой: добытчика на неё уже не поставить. null — закрывать нечего (bigplan 77). */
+export function veinUnder(
+  grid: Pick<GridState, 'deposits' | 'depositReserves'>,
+  pos: GridCoord,
+  buildingId: string,
+): DepositType | null {
+  const key = `${pos.x},${pos.y}`;
+  const deposit = grid.deposits?.[key];
+  if (!deposit || requiredDepositForBuilding(buildingId) || isDepositExhausted(grid.depositReserves, key)) return null;
+  return deposit;
 }
 
 /** Причина отказа словами для игрока или null — строить можно. */

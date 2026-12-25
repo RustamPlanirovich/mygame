@@ -5,12 +5,18 @@
  * выбранной клетке ставил молча. После «Отмены» клетка оставалась выбранной, и следующий щелчок по
  * каталогу строил на ней же — ровно то, от чего игрок отказался.
  */
-import { checkBuildingPlacement } from '../utils/placementCheck';
-import type { GridCoord } from '../core/gameTypes';
+import { checkBuildingPlacement, warnAboutVein } from '../utils/placementCheck';
+import type { DepositType, GameState, GridCoord } from '../core/gameTypes';
+import { storyPrestigeOf } from '../core/constants/chapters';
+import { isSandboxMap } from '../core/constants/maps';
+import { currentScenarioStep, type ScenarioStep } from '../core/constants/scenario';
+import { hexDistance } from '../core/math/hexGeometry';
 import { activeGridOf } from '../core/systems/activeGrid';
+import { requiredDepositForBuilding } from '../core/systems/deposits';
+import { veinUnder } from '../core/systems/placement';
 import { isPanelFullscreen } from '../hooks/usePanelFullscreen';
 import { placementRefusalAt, useGameStore } from './gameStore';
-import { useUiStore } from './uiStore';
+import { useUiStore, type PanelSectionId } from './uiStore';
 
 /** Предупреждения для здания «в руке» на клетке активной сетки; null — ставить нечего. */
 export function placementCheckAt(pos: GridCoord) {
@@ -19,7 +25,36 @@ export function placementCheckAt(pos: GridCoord) {
   const building = state.buildings.find((b) => b.id === grid.selectedBuildId);
   if (!building) return null;
   // На платформе энергопокрытие не проверяем: там своя сеть.
-  return { building, check: checkBuildingPlacement(pos.x, pos.y, building, state.buildings, grid.tiles, kind === 'platform') };
+  const check = checkBuildingPlacement(pos.x, pos.y, building, state.buildings, grid.tiles, kind === 'platform');
+  return { building, check: warnAboutVein(check, building.name, veinUnder(grid, pos, building.id)) };
+}
+
+/** Текущий шаг цели, если он ещё не выполнен: по нему видно, что закрыла его именно эта постройка. */
+function openStep(state: GameState): ScenarioStep | null {
+  if (isSandboxMap(state.maps?.currentMapId)) return null;
+  const step = currentScenarioStep(storyPrestigeOf(state), state.scenario.completedIds);
+  return step && !step.check(state) ? step : null;
+}
+
+/**
+ * Поставить то, что в руке, и решить, что в ней останется (bigplan 77). Обычно — то же здание: серией ставят десять
+ * плавилен. Но постройка, закрывшая шаг цели, руку освобождает: следующий шаг просит уже другое, и «выберите клетку с
+ * рудой» ставило на руду второй генератор.
+ */
+function place(pos: GridCoord): void {
+  const before = useGameStore.getState();
+  const step = openStep(before);
+  const { kind, grid } = activeGridOf(before);
+  const building = before.buildings.find((b) => b.id === grid.selectedBuildId);
+  if (before.placeSelectedBuildAt(pos) !== null || !building) return;
+
+  const { handReturn } = useUiStore.getState();
+  if (handReturn && kind === 'base' && hexDistance(pos.x, pos.y, handReturn.x, handReturn.y) <= (building.powerGridRadius ?? 0)) {
+    takeBuilding(handReturn.buildingId);
+    useUiStore.getState().showTile({ x: handReturn.x, y: handReturn.y });
+    return;
+  }
+  if (step?.check(useGameStore.getState())) dropBuilding();
 }
 
 /**
@@ -35,13 +70,13 @@ export function requestPlacement(pos: GridCoord): void {
     found.check.warnings.some((w) => w.level !== 'info') &&
     placementRefusalAt(store, pos, found.building) === null;
   if (mustAsk) useUiStore.getState().setPendingPlacement({ ...pos });
-  else store.placeSelectedBuildAt(pos);
+  else place(pos);
 }
 
 export function confirmPlacement(): void {
   const pos = useUiStore.getState().pendingPlacement;
   useUiStore.getState().setPendingPlacement(null);
-  if (pos) useGameStore.getState().placeSelectedBuildAt(pos);
+  if (pos) place(pos);
 }
 
 /**
@@ -52,11 +87,24 @@ export function takeBuilding(buildingId: string): void {
   const store = useGameStore.getState();
   // Выделенные клетки ждут своего действия, и нажатие по карте было бы сразу про два дела.
   useUiStore.getState().clearSelectedTiles();
+  useUiStore.getState().setHandReturn(null);
   store.selectBuild(buildingId);
   store.setHighlightedBuilding(buildingId);
   // Клетку отпускаем и до постройки: откажи стор — выбранная, она ждала бы нажатия, чтобы построить на ней же.
   store.selectTile(null);
   if (isPanelFullscreen()) useUiStore.getState().close();
+}
+
+/**
+ * «Сначала поставить генератор» из окна «здесь работать не будет»: выбранное здание не забываем, а откладываем
+ * (bigplan 77). Генератор достанет до его клетки — оно само вернётся в руку.
+ */
+export function takeGeneratorFirst(): void {
+  const { pendingPlacement } = useUiStore.getState();
+  const waiting = activeGridOf(useGameStore.getState()).grid.selectedBuildId;
+  cancelPlacement();
+  takeBuilding('generator_mk1');
+  if (pendingPlacement && waiting) useUiStore.getState().setHandReturn({ ...pendingPlacement, buildingId: waiting });
 }
 
 /** «Поставить» из каталога: на клетку, которую игрок уже выбрал. Здание остаётся в руке. */
@@ -80,7 +128,27 @@ export function dropBuilding(): boolean {
     return true;
   }
   if (!activeGridOf(store).grid.selectedBuildId) return false;
+  useUiStore.getState().setHandReturn(null);
   store.selectBuild(null);
   store.setHighlightedBuilding(null);
   return true;
+}
+
+/** Разделы, ради которых здание из руки не убираем: каталог, само здание и меню, из которого ещё никуда не ушли. */
+const HAND_STAYS: readonly PanelSectionId[] = ['build', 'inspector', 'menu'];
+
+/**
+ * Игрок открыл другой раздел — рука пустеет (bigplan 77): закрыв «Исследования», он касался карты и ставил третий
+ * генератор, о котором уже не помнил.
+ */
+export function leaveHandFor(section: PanelSectionId | null): void {
+  if (section === null || HAND_STAYS.includes(section)) return;
+  useUiStore.getState().setPendingPlacement(null);
+  dropBuilding();
+}
+
+/** «Показать где» ведёт к жиле: в руке остаётся только её добытчик — любое другое здание встало бы на жилу. */
+export function keepOnlyMinerOf(deposit: DepositType): void {
+  const { selectedBuildId } = activeGridOf(useGameStore.getState()).grid;
+  if (requiredDepositForBuilding(selectedBuildId) !== deposit) dropBuilding();
 }

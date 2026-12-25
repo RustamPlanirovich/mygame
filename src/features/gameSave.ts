@@ -967,6 +967,8 @@ interface SavedGrid {
   cameraX: number | null;
   cameraY: number | null;
   cameraZoom: number | null;
+  /** Нет в сейвах до bigplan 77. */
+  cameraCenter?: { px: number; py: number };
 }
 
 /*
@@ -1130,6 +1132,10 @@ const encMarketPolicy = (
 const decMarketPolicy = (raw: unknown): NonNullable<GridState['marketPolicy']> =>
   encMarketPolicy(raw as GridState['marketPolicy']) as NonNullable<GridState['marketPolicy']>;
 
+/** Точка поля под серединой экрана; у прежних сейвов её нет, и `undefined` вместо неё не пишем. */
+const centerOf = (v: unknown): { cameraCenter?: { px: number; py: number } } =>
+  isRec(v) && Number.isFinite(v.px) && Number.isFinite(v.py) ? { cameraCenter: { px: Number(v.px), py: Number(v.py) } } : {};
+
 const encGrid = (src: GridState): SavedGrid => ({
   width: nonNegInt(src.width, DEFAULT_GRID.width),
   height: nonNegInt(src.height, DEFAULT_GRID.height),
@@ -1153,6 +1159,7 @@ const encGrid = (src: GridState): SavedGrid => ({
   cameraX: typeof src.cameraX === 'number' ? src.cameraX : null,
   cameraY: typeof src.cameraY === 'number' ? src.cameraY : null,
   cameraZoom: typeof src.cameraZoom === 'number' ? src.cameraZoom : null,
+  ...centerOf(src.cameraCenter),
 });
 
 /** DECODE карту «клетка → строка»: `null` или число на месте здания роняли бы каждый шаг. */
@@ -1246,6 +1253,7 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     cameraX: typeof r.cameraX === 'number' ? r.cameraX : base.cameraX,
     cameraY: typeof r.cameraY === 'number' ? r.cameraY : base.cameraY,
     cameraZoom: typeof r.cameraZoom === 'number' ? r.cameraZoom : base.cameraZoom,
+    ...centerOf(r.cameraCenter),
   };
   return out;
 };

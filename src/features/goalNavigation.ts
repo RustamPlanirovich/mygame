@@ -6,7 +6,7 @@
 import type { BuildPanelCategory } from '../core/gameTypes';
 import { cheapestUpgradeTile } from '../core/systems/upgradePlan';
 import type { GoalLink } from '../core/systems/goalLinks';
-import { showBaseTile, showBuildingTile, showDepositTile } from './mapNavigation';
+import { bringVeinIntoView, showBaseTile, showBuildingTile, showDepositTile } from './mapNavigation';
 import { useGameStore } from './gameStore';
 import { useUiStore } from './uiStore';
 
@@ -37,6 +37,7 @@ export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
   switch (target.to) {
     case 'building':
       openCatalog(target.buildingId);
+      if (target.near) bringVeinIntoView(target.near);
       return;
     case 'catalog':
       openCatalog(null, target.category);

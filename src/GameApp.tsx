@@ -33,6 +33,7 @@ import { useGameHotkeys } from './hooks/useHotkeys';
 import { useMarketTransactions } from './hooks/useMarketTransactions';
 import { useDevice } from './hooks/useDevice';
 import { useGuideBelowNotices } from './hooks/useClearTop';
+import { useCornerRoom } from './hooks/useCornerRoom';
 import { closeSaveSession, useSaveSession } from './features/saveRevision';
 import { isTemporaryLoadError, loadProblemText } from './features/saveLoader';
 import { BootScreen } from './components/game/save/BootScreen';
@@ -100,6 +101,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
   // Определяем устройство
   const device = useDevice();
   useGuideBelowNotices();
+  const cornerRef = useCornerRoom();
   
   // Help modal state
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -399,13 +401,17 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           поэтому развести их фиксированным отступом было нельзя — разводит flex.
         */}
         <div
+          ref={cornerRef}
           className="hud-corner pointer-events-none absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2"
         >
           {/* Легенда слоя «Потоки»: кнопки слоя на телефоне нет, значит и легенды. */}
           {!device.isMobile && (
             <QuietBoundary label="Мини-карта">
-              <FlowLegend />
-              <Minimap />
+              {/* Рядом, а не столбиком: вместе с репликой ИКАРа они доставали до карточки цели (bigplan 77). */}
+              <div className="flex flex-wrap items-end gap-2">
+                <Minimap />
+                <FlowLegend />
+              </div>
             </QuietBoundary>
           )}
           <QuietBoundary label="Журнал ИКАРа">

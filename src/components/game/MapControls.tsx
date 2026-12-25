@@ -9,7 +9,7 @@
  * перерисовывала бы вместе с двумя кнопками всю сцену.
  */
 
-import { Home } from 'lucide-react';
+import { Home, LocateFixed } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { useDevice } from '../../hooks/useDevice';
@@ -29,10 +29,10 @@ export function MapControls() {
   // На телефоне открытая панель закрывает карту — полосе под ней делать нечего.
   const showHand = armed && !selecting && !(panelOpen && fullscreen);
 
-  // `bottom-28`: ниже на телефоне лежат нижняя панель и строка ИКАРа во всю ширину — под ней кнопок
-  // не было бы видно, а касание доставалось бы ей. На широком экране строка короче, хватает `bottom-16`.
+  // Место — в hud.css (.hud-dock): над строкой ИКАРа, какой бы высоты она ни была. Отступ в расчёте на одну строку
+  // прятал под трёхстрочной репликой и полосу, и «К базе» (bigplan 77).
   return (
-    <div className="pointer-events-none absolute inset-x-3 bottom-28 z-20 flex flex-col items-end gap-2 md:bottom-16">
+    <div className="hud-dock pointer-events-none z-20 flex flex-col items-end gap-2">
       {!isDesktop && !selecting && (
         <button
           type="button"
@@ -41,7 +41,8 @@ export function MapControls() {
           onClick={() => gameEvents.emit(GAME_EVENTS.GO_TO_BASE)}
           className="pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-edge bg-surface-2/95 text-info shadow-elev-3"
         >
-          <Home size={19} />
+          {/* Домик на платформе читался как «домой»: он — на «На базу» в её плашке (bigplan 77). */}
+          {onPlatform ? <LocateFixed size={19} /> : <Home size={19} />}
         </button>
       )}
       {showHand && (
