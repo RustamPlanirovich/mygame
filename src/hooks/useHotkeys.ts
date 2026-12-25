@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useGameStore } from '../features/gameStore';
 import { useUiStore } from '../features/uiStore';
+import { saveByRequest } from '../features/saveActions';
 import { askConfirm, useConfirmStore } from '../features/confirmStore';
 
 interface HotkeyConfig {
@@ -22,23 +23,33 @@ export const HOTKEY_HELP: readonly { keys: string; action: string }[] = [
   { keys: 'Alt + мышь', action: 'Выделить клетки рамкой, с Shift — дополнить выделение' },
 ];
 
+/** Поля, где клавиша — это не буква и не цифра: галочка, ползунок, кнопка. */
+const NOT_TYPING = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+
+/**
+ * Набирает ли игрок текст. Раньше клавиши молчали на ЛЮБОМ input: щёлкнул галочку в «Настройках», нажал F5 — и вместо
+ * сохранения перезагрузилась страница (bigplan 77).
+ */
+export function isTyping(target: EventTarget | null): boolean {
+  const el = target as Partial<HTMLInputElement> | null;
+  if (el?.tagName === 'INPUT') return !NOT_TYPING.has(el.type ?? 'text');
+  return el?.tagName === 'TEXTAREA' || el?.isContentEditable === true;
+}
+
 export const useHotkeys = (hotkeys: HotkeyConfig[], enabled = true) => {
   useEffect(() => {
     if (!enabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Игнорируем если фокус на input/textarea
-      const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-        return;
-      }
+      if (isTyping(e.target)) return;
 
       const key = e.key;
       const matchedHotkey = hotkeys.find(h => h.key.toLowerCase() === key.toLowerCase());
       
       if (matchedHotkey) {
         e.preventDefault();
-        matchedHotkey.handler();
+        // Удержание шлёт клавишу повторно — второй раз не нужен ни вопрос, ни запись.
+        if (!e.repeat) matchedHotkey.handler();
       }
     };
 
@@ -56,15 +67,13 @@ export const useHotkeys = (hotkeys: HotkeyConfig[], enabled = true) => {
  * ломается не предупреждением, а несвязанным состоянием чужих хуков.
  */
 export const useGameHotkeys = (enabled = true) => {
-  const saveGame = useGameStore(state => state.saveGame);
   const loadGame = useGameStore(state => state.loadGame);
 
   const hotkeys: HotkeyConfig[] = [
     {
       key: 'F5',
       handler: () => {
-        saveGame();
-        console.log('Quick save!');
+        void saveByRequest();
       },
     },
     {

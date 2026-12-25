@@ -33,24 +33,24 @@ import type { GameState } from '../../core/gameTypes';
 type LogEntry = GameState['icarus']['log'][number];
 
 /** Куда зовёт реплика сейчас. Исполненный совет не зовёт: «Поставить генератор» висело при работающем (bigplan 71). */
-function useAdviceLink(lineId: string | undefined): IcarusLink | null {
-  const link = lineId === undefined ? null : icarusLineLink(lineId);
-  // Ни исполненный совет, ни дорогу в ещё закрытый раздел не предлагаем.
-  const follows = useGameStore(
-    (s) =>
-      lineId !== undefined &&
-      link !== null &&
-      !isAdviceSettled(lineId, s) &&
-      canOpenSection(s, link.target.kind === 'icarus' ? 'demons' : link.target.section),
-  );
+function useAdviceLink(entry: Pick<LogEntry, 'id' | 'tile'> | undefined): IcarusLink | null {
+  const link = entry === undefined ? null : icarusLineLink(entry.id, entry.tile);
+  // Ни исполненный совет, ни дорогу в ещё закрытый раздел, ни клетку, где здания уже нет, не предлагаем.
+  const follows = useGameStore((s) => {
+    if (entry === undefined || link === null || isAdviceSettled(entry.id, s)) return false;
+    if (link.target.kind === 'tile') return s.grid.tiles[link.target.key] !== undefined;
+    return canOpenSection(s, link.target.kind === 'icarus' ? 'demons' : link.target.section);
+  });
   return follows ? link : null;
 }
 
 /** Кнопка при реплике — или ничего, если вести некуда или уже незачем. */
-export function IcarusAdvice({ lineId }: { lineId: string }) {
-  const link = useAdviceLink(lineId);
+export function IcarusAdvice({ entry }: { entry: Pick<LogEntry, 'id' | 'tile'> }) {
+  const link = useAdviceLink(entry);
   return link ? <IcarusLinkButton link={link} /> : null;
 }
+
+const linkTitle = (link: IcarusLink) => (link.target.kind === 'tile' ? 'Показать на карте' : `Открыть: ${link.label}`);
 
 /**
  * Ссылка «туда, о чём говорит ИКАР». Отдельная кнопка, а не вся строка: строка свёрнутого
@@ -65,7 +65,7 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
         followIcarusLink(link.target);
       }}
       className="min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
-      title={`Открыть: ${link.label}`}
+      title={linkTitle(link)}
     >
       {link.label} ▸
     </button>
@@ -74,7 +74,7 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
 
 /** Реплика развёрнутого лога: нажимается вся строка, если ей есть куда вести. */
 function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean; isLast: boolean }) {
-  const link = useAdviceLink(entry.id);
+  const link = useAdviceLink(entry);
   const { name, text } = spokenBy(entry);
   return (
     <p
@@ -82,7 +82,7 @@ function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean
         isFirst ? '' : 'mt-1.5'
       } ${link ? 'cursor-pointer hover:text-cyber-text' : ''}`}
       onClick={link ? () => followIcarusLink(link.target) : undefined}
-      title={link ? `Открыть: ${link.label}` : undefined}
+      title={link ? linkTitle(link) : undefined}
     >
       {/* Канал один на всё повествование, но говорить в нём может не только ИКАР: у каждой реплики — её автор. */}
       <span className={`mr-1 ${entry.speaker ? 'text-cyber-yellow' : 'text-cyber-blue'}`}>{name}:</span>
@@ -135,7 +135,7 @@ export function IcarusLog() {
   const keyOf = (entry: LogEntry) => `${entry.id}_${entry.at}`;
   const tall = !expanded && standing !== null && folded !== keyOf(standing);
   const shown = tall ? standing : last;
-  const shownLink = useAdviceLink(shown?.id);
+  const shownLink = useAdviceLink(shown);
   if (!shown) return null;
   const said = spokenBy(shown);
 

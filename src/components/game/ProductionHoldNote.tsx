@@ -7,7 +7,6 @@
 
 import type { ProductionHold } from '../../core/systems/productionHold';
 import { D, formatNumber } from '../../core/math/format';
-import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { GameIcon } from '../ui/icons';
 
@@ -18,8 +17,8 @@ function openCure(hold: ProductionHold): void {
     ui.setWarehouseOpen(true);
     return;
   }
-  if (hold.kind === 'energy') useGameStore.getState().setUiPrefs({ buildPanel: { category: 'energy' } });
-  ui.open(hold.kind === 'ecology' ? 'power' : 'build');
+  if (hold.kind === 'ecology') ui.open('power');
+  else ui.openCatalog(hold.kind === 'energy' ? 'energy' : null);
 }
 
 const CURE_LABEL: Partial<Record<ProductionHold['kind'], string>> = {

@@ -129,6 +129,15 @@ export async function openSaveVersion(
   return { ok: true };
 }
 
+/**
+ * Игрок попросил сохранить: облако в шапке или F5. Раньше на экране не менялось ничего, и шли проверять в «Сохранения»
+ * (bigplan 77). О неудаче говорит сам индикатор.
+ */
+export async function saveByRequest(): Promise<void> {
+  const result = await useGameStore.getState().saveGame();
+  if (result.ok) patchSaveSession({ answeredAt: Date.now() });
+}
+
 /** «Играть здесь»: пишем поверх чужой версии, сервер складывает её в историю. */
 export async function playHere(): Promise<void> {
   const { halt, slotId } = getSaveSession();

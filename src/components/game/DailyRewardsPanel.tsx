@@ -131,6 +131,14 @@ export function DailyRewardsPanel() {
             </li>
           ))}
         </ol>
+        {/* В клетку помещаются только кредиты; остальное лежало в подсказке по наведению (bigplan 77). */}
+        {rewards
+          .filter((reward) => !reward.claimed && Object.keys(reward.rewards).some((key) => key !== 'credits'))
+          .map((reward) => (
+            <p key={reward.day} className="text-xs text-content-secondary">
+              День {reward.day}: <span className="text-content-primary">{rewardLabel(reward.rewards)}</span>
+            </p>
+          ))}
         <p className="text-xs text-content-muted">
           Вы заходите {daysText(currentStreak)} подряд
           {longestStreak > currentStreak && `, лучшее — ${daysText(longestStreak)}`}. Пропустите день — неделя начнётся

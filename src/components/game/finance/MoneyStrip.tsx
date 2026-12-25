@@ -8,11 +8,14 @@
 import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useAdvisorStore } from '../../../features/advisorStore';
+import { useAnalyticsStore } from '../../../features/analyticsStore';
 import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { useUiStore } from '../../../features/uiStore';
 import { D, formatNumber } from '../../../core/math/format';
 import { MONEY_PLACE_LABEL, type MoneyPlace } from '../../../core/systems/moneyTransfer';
+import { useSectionOpen } from '../../../hooks/useSectionOpen';
+import { cashChange } from '../../../utils/analyticsHelpers';
 import { outstandingDebt } from '../../../utils/loanCalculator';
 
 function Cell({
@@ -37,7 +40,7 @@ function Cell({
       title={title}
       className="hud-touch min-w-0 rounded border border-transparent px-1.5 py-1 text-left hover:border-edge-strong"
     >
-      <span className="block truncate text-xs text-content-muted">{label}</span>
+      <span className="block truncate text-xs text-content-muted">{label} ▸</span>
       <span className={`block truncate font-mono text-sm font-semibold tabular-nums ${tone}`}>
         {value}
         {note && <span className="ml-1 text-xs font-normal text-accent">{note}</span>}
@@ -59,6 +62,10 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
   const vaultLocked = useMarketStore((s) => s.vaultCredits.locked);
   const playerLoans = useAdvisorStore((s) => s.myLoansAsBorrower);
   const setFinanceTab = useUiStore((s) => s.setFinanceTab);
+  const creditsHistory = useAnalyticsStore((s) => s.creditsHistory);
+  const openAnalytics = useUiStore((s) => s.openAnalytics);
+  const analyticsOpen = useSectionOpen('analytics');
+  const change = analyticsOpen ? cashChange(creditsHistory, cash) : null;
 
   // Просроченный и не погашенный заём — тоже долг: в «Всего» он вычтен.
   const debt = playerLoans
@@ -102,6 +109,21 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
             {money(netWorth)} ₡
           </span>
         </span>
+        {change && (
+          <button
+            type="button"
+            className="hud-touch min-w-0 truncate text-xs text-content-muted hover:text-content-primary"
+            title="Кредиты по времени — в «Аналитике»"
+            onClick={() => openAnalytics('credits')}
+          >
+            касса за {change.period}{' '}
+            <span className={`font-mono tabular-nums ${change.delta.lt(0) ? 'text-danger' : 'text-accent'}`}>
+              {change.delta.gt(0) ? '+' : ''}
+              {money(change.delta)} ₡
+            </span>{' '}
+            ▸
+          </button>
+        )}
         <button type="button" className="btn hud-touch shrink-0 text-xs" onClick={() => onTransfer('cash', 'account')}>
           Перевести
         </button>

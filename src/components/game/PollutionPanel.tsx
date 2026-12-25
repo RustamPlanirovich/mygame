@@ -11,13 +11,17 @@ export const PollutionPanel = () => {
   const tone = efficiencyMultiplier >= 0.9 ? 'text-accent' : efficiencyMultiplier >= 0.7 ? 'text-warning' : 'text-danger';
 
   return (
-    <section className="rounded border border-edge bg-surface-1 p-3">
+    <section data-block="ecology" className="rounded border border-edge bg-surface-1 p-3">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-content-primary">Экология</h3>
-        <span className={`font-mono text-lg font-semibold tabular-nums ${tone}`} title="До этой доли мусор срезает выпуск ресурсов">
+        <span className={`font-mono text-lg font-semibold tabular-nums ${tone}`}>
           {formatPercent(efficiencyMultiplier, 0)}
         </span>
       </div>
+      {/* Ниже девяноста то же самое говорит совет внизу. */}
+      {efficiencyMultiplier < 1 && efficiencyMultiplier >= 0.9 && (
+        <p className="text-xs text-content-secondary">Столько остаётся от выпуска ресурсов: остальное срезает мусор.</p>
+      )}
       <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-xs text-content-secondary">
         <dt>Мусор</dt>
         <dd className="text-right font-mono">{formatNumber(wasteAmount)}</dd>

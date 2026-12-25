@@ -180,6 +180,7 @@ import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceRe
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { BROKER_KEEP_SHARE, baseBrokerMeter, createBrokerMeter, noteBrokerSales } from '../core/systems/broker';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
+import { baseOutputValue, noteOutputValue } from '../core/systems/outputValue';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
 import { startBonusNow } from '../core/systems/runStart';
 import { netRatePerSecond } from '../core/systems/netRate';
@@ -3905,6 +3906,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Временные бусты вычитаются так же, как усиление гильдии: пойманный «×7» удваивал QP (bigplan 71).
         const boost = guildProductionMult * boosts.production;
         baseValuePerSecond = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost });
+        // То же самое — числу «Выпуск» в шапке: ставки склада для него не годятся, в них вычтены продажи (bigplan 77).
+        noteOutputValue(baseOutputValue, { runKey: state.grid.deposits, net: netOutputTick, dt });
         if (baseValuePerSecond.gt(peak)) {
           nextPrestige = { ...state.prestige, runPeakValuePerSec: baseValuePerSecond };
         }
@@ -7409,7 +7412,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         const text = selection.line.dynamicText?.(s, fresh) ?? selection.line.text;
         for (const key of saidKeys(selection.line, fresh)) said[key] = nowMs;
         // Лог обрезается: сейв слота и так пишется целиком при каждом автосохранении.
-        log = [...s.icarus.log, { id: selection.line.id, text, at: nowMs }].slice(-ICARUS_LOG_LIMIT);
+        const tile = selection.line.subjectsAreTiles ? fresh[0] : undefined;
+        log = [...s.icarus.log, { id: selection.line.id, text, at: nowMs, ...(tile ? { tile } : {}) }].slice(-ICARUS_LOG_LIMIT);
         lastSpokeAt = nowMs;
       }
 

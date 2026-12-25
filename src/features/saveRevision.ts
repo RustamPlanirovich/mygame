@@ -67,6 +67,8 @@ export interface SaveSession {
   // ——— для индикатора ———
   saving: boolean;
   lastSavedAt: number | null;
+  /** Когда прошла запись ПО ПРОСЬБЕ: на неё отвечают словом, автосейв молчит (bigplan 77). */
+  answeredAt: number | null;
   /** С какого момента записи не проходят. null — последняя прошла. */
   failingSince: number | null;
   lastError: string | null;
@@ -90,6 +92,7 @@ const EMPTY: SaveSession = {
   loadError: null,
   saving: false,
   lastSavedAt: null,
+  answeredAt: null,
   failingSince: null,
   lastError: null,
   authLost: false,

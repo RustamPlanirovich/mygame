@@ -6,10 +6,11 @@
  * analyticsStore, который пополняет игровой цикл.
  */
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import { BarChart2, Calculator, Coins } from 'lucide-react';
 import { askConfirm } from '../../../features/confirmStore';
 import { useAnalyticsStore } from '../../../features/analyticsStore';
+import { useUiStore, type AnalyticsTabId } from '../../../features/uiStore';
 import { resourceLabel } from '../../../core/i18n/label';
 import { Fold, Tabs, type TabItem } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
@@ -19,9 +20,7 @@ import { CreditsChart } from './CreditsChart';
 import { TIME_RANGES, TIME_RANGE_LABEL, type TimeRange } from '../../../core/gameTypes.analytics';
 import type { ResourceType } from '../../../core/gameTypes';
 
-type TabId = 'production' | 'roi' | 'credits';
-
-const TAB_ITEMS: TabItem<TabId>[] = [
+const TAB_ITEMS: TabItem<AnalyticsTabId>[] = [
   { id: 'production', label: 'Производство', icon: <BarChart2 className="h-4 w-4" /> },
   { id: 'roi', label: 'Окупаемость', icon: <Calculator className="h-4 w-4" /> },
   { id: 'credits', label: 'Кредиты', icon: <Coins className="h-4 w-4" /> },
@@ -31,7 +30,8 @@ const TIME_RANGE_TABS: TabItem<TimeRange>[] = TIME_RANGES.map((id) => ({ id, lab
 
 /** Мемоизирована: родитель подписан на широкие срезы стора и перерисовывается с игровым шагом. */
 export const AnalyticsPanel = memo(function AnalyticsPanel() {
-  const [activeTab, setActiveTab] = useState<TabId>('production');
+  const activeTab = useUiStore((s) => s.analyticsTab);
+  const setActiveTab = useUiStore((s) => s.setAnalyticsTab);
   return (
     <div className="space-y-3 p-3">
       <Tabs items={TAB_ITEMS} value={activeTab} onChange={setActiveTab} />

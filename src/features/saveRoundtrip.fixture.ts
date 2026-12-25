@@ -418,7 +418,7 @@ export function fullGameState(now: number): LoadedGameState {
     daily: { day: '2026-12-22', seed: 4242, startedAt: now - 1000, submittedScore: 17.5 },
     icarus: {
       said: { prologue_1: now - 100 },
-      log: [{ id: 'prologue_1', text: 'Кто здесь?', at: now - 100, speaker: 'ICARUS' }],
+      log: [{ id: 'prologue_1', text: 'Кто здесь?', at: now - 100, speaker: 'ICARUS', tile: '3,17' }],
       archive: ['frag_1'], verbosity: 'all', lastSpokeAt: now - 100,
     },
     npcTrader: {

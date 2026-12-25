@@ -1,17 +1,19 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
 import { TraderPanel } from './TraderPanel';
 import { dropBuilding } from '../../features/placement';
-import { useUiStore, type PanelSectionId } from '../../features/uiStore';
+import { goBack } from '../../features/panelBack';
+import { setPanelScrollReader, useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { selectChapterPrestige } from '../../core/constants/chapters';
 import { MENU_ICON, type MenuItemId } from '../../core/constants/menu';
 import { SECTION_LABEL } from '../../core/constants/sectionLabels';
 import { activeGridOf } from '../../core/systems/activeGrid';
 import { canOpenSection } from '../../core/systems/sectionAccess';
+import { backLabel } from '../../core/systems/panelTrail';
 import { panelForTile } from '../../core/systems/tilePanel';
-import { useBackLayer } from '../../hooks/useBackLayer';
+import { useBackLayer, useBackLayers } from '../../hooks/useBackLayer';
 import { isPanelFullscreen, usePanelFullscreen } from '../../hooks/usePanelFullscreen';
 import { GameIcon } from '../ui/icons';
 import { lazyWithRetry } from '../ui/lazyWithRetry';
@@ -129,6 +131,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const openSection = useUiStore((s) => s.open);
   const close = useUiStore((s) => s.close);
   const setNoticeSlot = useUiStore((s) => s.setNoticeSlot);
+  const openForTile = useUiStore((s) => s.openForTile);
+  const noteShown = useUiStore((s) => s.noteShown);
+  const trail = useUiStore((s) => s.trail);
+  const viaMenu = useUiStore((s) => s.viaMenu);
+  const scrollBack = useUiStore((s) => s.scrollBack);
   const fullscreen = usePanelFullscreen();
 
   const selectTile = useGameStore((s) => s.selectTile);
@@ -195,8 +202,20 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     });
     // Выбор снимаем: иначе повторное нажатие на ту же клетку ничего бы не меняло и не открывало.
     if (panel === 'map') selectTile(null);
-    else if (panel) openSection(panel);
-  }, [selectedKey, buildingOnTile, isBaseTile, openSection, selectTile]);
+    else if (panel === 'inspector' || panel === 'build') openForTile(panel);
+  }, [selectedKey, buildingOnTile, isBaseTile, openForTile, selectTile]);
+  // Что показано — тоже после: переходу нужно место, откуда ушли, а не куда пришли (bigplan 77).
+  const platformId = useGameStore((s) => s.galaxies.activePlatformId ?? null);
+  useEffect(() => {
+    noteShown({ section, tile: grid.selected, platformId });
+  }, [section, grid.selected, platformId, noteShown]);
+  // Карточка и список зданий — тоже разные страницы: из длинного списка карточка открывалась серединой.
+  const page = section === 'inspector' && selectedKey ? 'tile' : section;
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const scrolled = useRef(0);
+  useEffect(() => {
+    scrolled.current = bodyRef.current?.scrollTop ?? 0;
+  }, [page]);
   // После эффекта выше: ему нужно то, что было до нажатия.
   useEffect(() => {
     before.current = { tiles: grid.tiles, armed: grid.armed };
@@ -254,6 +273,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   // «Назад» закрывает панель, а на телефоне сначала убирает здание из руки: там оно держит карту.
   useBackLayer(section !== null, handleClose);
+  // Пришли по ссылкам — сначала обратно по ним, как «‹» (bigplan 77).
+  useBackLayers(section === null ? 0 : trail.length + (viaMenu ? 1 : 0), goBack);
   useBackLayer(fullscreen && section === null && grid.armed !== null, () => selectBuild(null));
 
   /*
@@ -271,6 +292,36 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     const armed = armedBuild();
     if (armed && armed !== armedBeforeClick.current) close();
   };
+
+  /*
+   * Вернулись — на то же место раздела: корабль, от которого ушли в «Исследования», стоял третьим экраном ниже.
+   * Раздел дорисовывается не сразу, поэтому докручиваем, пока не получится, но не дольше полусекунды.
+   */
+  useEffect(() => setPanelScrollReader(() => scrolled.current), []);
+  useLayoutEffect(() => {
+    if (!scrollBack || (scrollBack.top <= 0 && !scrollBack.block)) return;
+    let frame = 0;
+    const until = performance.now() + 500;
+    const settle = () => {
+      const body = bodyRef.current;
+      const block = scrollBack.block ? body?.querySelector<HTMLElement>(`[data-block="${scrollBack.block}"]`) : null;
+      const top = body && block ? block.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 8 : scrollBack.top;
+      if (body) body.scrollTop = top;
+      const there = body && (scrollBack.block ? Boolean(block) : Math.abs(body.scrollTop - top) <= 1);
+      if (!there && performance.now() < until) frame = requestAnimationFrame(settle);
+    };
+    settle();
+    return () => cancelAnimationFrame(frame);
+  }, [scrollBack]);
+
+  // Имя здания, к карточке которого вернёт «‹»: оно могло стоять и на другой карте.
+  const backPlace = trail[trail.length - 1] ?? null;
+  const backTileName = useGameStore((s) => {
+    if (!backPlace?.tile) return null;
+    const grid = backPlace.platformId ? s.galaxies.platforms.find((p) => p.id === backPlace.platformId)?.grid : s.grid;
+    const id = grid?.tiles[`${backPlace.tile.x},${backPlace.tile.y}`];
+    return id ? (s.buildings.find((b) => b.id === id)?.name ?? null) : null;
+  });
 
   if (section === null) return null;
 
@@ -291,6 +342,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         ? 'Центральная база'
         : (tileBuildingName ?? `Клетка ${grid.selected.x}, ${grid.selected.y}`)
       : SECTION_LABEL[guardedSection];
+
+  const back = backLabel(backPlace, { section: guardedSection, tile: grid.selected }, backTileName);
 
   const pickFromMenu = (id: MenuItemId) => {
     const ui = useUiStore.getState();
@@ -348,15 +401,17 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         tabIndex={-1}
         className="hud-drawer-header flex h-9 shrink-0 items-center gap-1 px-1 focus:outline-none"
       >
+        {/* Назад — туда, откуда пришли, и сразу видно куда: стрелка без слова всегда вела в «Меню» (bigplan 77). */}
         {section !== 'menu' && (
           <button
             type="button"
-            onClick={() => openSection('menu')}
-            title="Меню"
-            aria-label="Меню"
-            className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
+            onClick={goBack}
+            title={`Назад: ${back}`}
+            aria-label={`Назад: ${back}`}
+            className="hud-drawer-btn hud-drawer-back flex h-7 items-center rounded transition-colors hover:bg-black/10"
           >
-            <ChevronLeft size={17} />
+            <ChevronLeft size={17} className="shrink-0" />
+            <span className="truncate">{back}</span>
           </button>
         )}
         {/* Единый заголовок (Scens/17, §5.4): иконка раздела + название + «назад/закрыть». */}
@@ -383,7 +438,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         открывался с того места, где остановился прошлый, и «Сфера Дайсона» — с низа страницы (bigplan 73).
       */}
       <div
-        key={guardedSection}
+        key={guardedSection === 'menu' ? 'menu' : page}
+        ref={bodyRef}
+        onScroll={(e) => {
+          scrolled.current = e.currentTarget.scrollTop;
+        }}
         className={`hud-drawer-body min-h-0 flex-1 ${guardedSection === 'menu' ? 'overflow-hidden' : 'overflow-y-auto'}`}
         onClickCapture={() => {
           armedBeforeClick.current = armedBuild();

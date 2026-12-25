@@ -10,6 +10,7 @@
  */
 import type { BuildPanelCategory, DepositType, GameState, TradeResourceType } from '../gameTypes';
 import type {
+  AnalyticsTabId,
   AppWindowId,
   FinanceTabId,
   GuildTabId,
@@ -46,6 +47,7 @@ export type GoalTarget =
   | { to: 'finance'; tab: FinanceTabId; loans?: LoansTabId }
   | { to: 'guild'; tab: GuildTabId }
   | { to: 'journal'; tab: JournalTabId }
+  | { to: 'analytics'; tab: AnalyticsTabId }
   /** «Сохранения» или «Профиль» — окна поверх игры. */
   | { to: 'window'; window: AppWindowId }
   /** Клетка базы на карте. */
@@ -135,6 +137,7 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'prestige':
     case 'research':
     case 'megastructures':
+    case 'analytics':
       return target.to;
     case 'journal':
       return 'archive';

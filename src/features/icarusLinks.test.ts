@@ -51,7 +51,9 @@ describe('ссылки реплик', () => {
 
     followIcarusLink(icarusLineLink('energy_starving')!.target);
     expect(useUiStore.getState().section).toBe('build');
-    expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('energy');
+    expect(useUiStore.getState().catalogCategory).toBe('energy');
+    // Вкладка каталога, выбранная игроком, остаётся его (bigplan 77).
+    expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('all');
   });
 
   it('реплики о перезапуске открывают «Перезапуск», а совет про чертёж — «Чертежи» (bigplan 73)', () => {
@@ -72,5 +74,11 @@ describe('ссылки реплик', () => {
     ui.openResearch('repeatable');
     ui.openTechnology('space_stations');
     expect(useUiStore.getState()).toMatchObject({ section: 'research', researchTab: 'tree', techFocus: { technologyId: 'space_stations' } });
+  });
+
+  it('реплика о клетке ведёт к ней на карте, а не в раздел (bigplan 77)', () => {
+    expect(icarusLineLink('deposit_running_low', '3,17')).toEqual({ label: 'Показать', target: { kind: 'tile', key: '3,17' } });
+    // Реплики из старых сейвов клетки не знают — и никуда не зовут.
+    expect(icarusLineLink('deposit_running_low')).toBeNull();
   });
 });

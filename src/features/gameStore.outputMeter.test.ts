@@ -9,6 +9,7 @@ import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import { liveProductionGraph } from '../core/systems/liveProduction';
 import { baseOutputMeter } from '../core/systems/outputMeter';
+import { baseOutputValue } from '../core/systems/outputValue';
 import { starvedText } from '../core/systems/productionGraph';
 import { productionHold } from '../core/systems/productionHold';
 import { productionValuePerSec } from '../core/systems/runPeak';
@@ -103,11 +104,8 @@ describe('мощность в панелях против факта', () => {
     const store = (steel: string) => useGameStore.setState((s) => ({
       grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, steel, ore: '50000', carbon: '50000', coal: '50000' } } },
     }));
-    /** То самое число из шапки: нетто складов по ценам пика забега. */
-    const shown = () => {
-      const rates = Object.fromEntries(Object.entries(S().resources).map(([r, v]) => [r, v.production]));
-      return productionValuePerSec(rates, 1).toNumber();
-    };
+    /** То самое число из шапки. */
+    const shown = () => baseOutputValue.value.toNumber();
     // Вместимость складов считает шаг: до первого она ещё начальная.
     step(2);
     store(S().resources.steel.max.toString());
@@ -121,6 +119,26 @@ describe('мощность в панелях против факта', () => {
     expect(shown() - stuck).toBeGreaterThan(0);
     expect((shown() - stuck) / hold.lossPerSec).toBeCloseTo(1, 2);
     expect(productionHold(S())).toBeNull();
+  });
+
+  it('Брокер продаёт сталь со склада — выпуск в шапке от этого не падает (bigplan 77)', () => {
+    const run = (broker: boolean) => {
+      scene(NEAR);
+      // Полный склад, половина его идёт на продажу: без Брокера завод стоял бы, поэтому без него склад пустой.
+      useGameStore.setState((s) => ({ demons: { ...s.demons, active: { ...s.demons.active, smart_broker: broker } } }));
+      step(2);
+      const steel = broker ? S().resources.steel.max.mul(0.95).toString() : '0';
+      useGameStore.setState((s) => ({ grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, steel } } } }));
+      step(200);
+      const stock = Object.fromEntries(Object.entries(S().resources).map(([r, v]) => [r, v.production]));
+      return { shown: baseOutputValue.value.toNumber(), byStock: productionValuePerSec(stock, 1).toNumber() };
+    };
+    const off = run(false);
+    const on = run(true);
+    expect(off.shown).toBeGreaterThan(0);
+    expect(on.shown / off.shown).toBeCloseTo(1, 2);
+    // Прежнее число — по складу: с Брокером оно и падало.
+    expect(on.byStock / off.byStock).toBeLessThan(0.5);
   });
 
   it('далёкий поставщик не покрывает расход, хотя по паспорту покрывает', () => {

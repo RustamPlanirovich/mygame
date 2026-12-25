@@ -11,10 +11,9 @@ import { useGameStore } from './gameStore';
 import { useUiStore } from './uiStore';
 
 function openCatalog(buildingId: string | null, category?: BuildPanelCategory): void {
-  if (category) useGameStore.getState().setUiPrefs({ buildPanel: { category } });
   const ui = useUiStore.getState();
   ui.setBuildFocus(buildingId);
-  ui.open('build');
+  ui.openCatalog(category ?? null);
 }
 
 /** Выбрать стоящее здание и привести к нему карту: на компьютере рядом откроется оно само. */
@@ -71,8 +70,12 @@ export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
       ui.openMarket(target.tab, target.good, target.amount);
       return;
     case 'finance':
-      if (target.loans) ui.setLoansTab(target.loans);
       ui.openFinance(target.tab);
+      // После перехода: дорога назад помнит вкладку, с которой ушли.
+      if (target.loans) ui.setLoansTab(target.loans);
+      return;
+    case 'analytics':
+      ui.openAnalytics(target.tab);
       return;
     case 'guild':
       ui.openGuild(target.tab);

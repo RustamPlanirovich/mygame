@@ -393,7 +393,8 @@ export const MAX_PINNED_RESOURCES = 14;
 
 export const INITIAL_UI_PREFS: import('../gameTypes').UiPrefsState = {
   // Без тёмной материи: экзотика восьмой эры на первом экране новичка ни о чём не говорит.
-  pinnedResources: ['ore', 'ice', 'carbon', 'steel'],
+  // Лёд последним: до Исследовательского Центра он не нужен, а на телефоне видны только первые два (bigplan 77).
+  pinnedResources: ['ore', 'carbon', 'steel', 'ice'],
   accountPinsImported: false,
   buildPanel: {
     onlyPositive: false,

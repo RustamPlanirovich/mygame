@@ -182,7 +182,7 @@ export function WarehousePopover(props: {
   return (
     <div
       ref={panelRef}
-      className="absolute right-3 sm:right-4 top-full mt-2 w-[min(560px,calc(100vw-1.5rem))] max-h-[calc(100dvh-9.5rem-env(safe-area-inset-bottom))] md:max-h-[calc(100dvh-8rem)] cyber-panel z-50 flex flex-col"
+      className="hud-warehouse absolute right-3 sm:right-4 top-full mt-2 w-[min(560px,calc(100vw-1.5rem))] max-h-[calc(100dvh-9.5rem-env(safe-area-inset-bottom))] md:max-h-[calc(100dvh-8rem)] cyber-panel z-50 flex flex-col"
       role="dialog"
       aria-label="Склад"
     >
@@ -273,7 +273,10 @@ export function WarehousePopover(props: {
       {/* Footer */}
       <div className="text-[11px] text-cyber-text-dim mt-3 pt-2 border-t border-cyber-gray/30 flex-shrink-0 flex items-center gap-2">
         <Pin size={10} className="text-cyber-green" />
-        <span>Закреплённые стоят в шапке</span>
+        <span>
+          Закреплённые стоят в шапке
+          {pinLimitReached && `. Их уже ${maxPins} — чтобы добавить, открепите любой`}
+        </span>
       </div>
     </div>
   );

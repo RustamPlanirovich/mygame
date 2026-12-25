@@ -33,6 +33,15 @@ export function isPinnableResource(id: string): id is ResourceType {
   return ALLOWED.has(id as ResourceType);
 }
 
+/**
+ * Набор тот же — переносить нечего. У нового аккаунта в колонке лежит её умолчание, и оно возвращало новичку прежний
+ * порядок: на телефоне видны первые два, и второе место занимал ненужный до исследований лёд (bigplan 77).
+ */
+export function samePins(legacy: readonly string[], current: readonly string[]): boolean {
+  const own = legacy.filter((id) => id !== 'energy');
+  return own.length === current.length && own.every((id) => current.includes(id));
+}
+
 export function usePinnedResources() {
   const pins = useGameStore((s) => s.uiPrefs.pinnedResources);
   const imported = useGameStore((s) => s.uiPrefs.accountPinsImported);
@@ -48,7 +57,7 @@ export function usePinnedResources() {
     loadPinnedResourcesFromServer()
       .then((legacy) => {
         // Пустой ответ — не повод затирать то, что уже есть в слоте.
-        if (Array.isArray(legacy) && legacy.length > 0) {
+        if (Array.isArray(legacy) && legacy.length > 0 && !samePins(legacy, useGameStore.getState().uiPrefs.pinnedResources)) {
           setUiPrefs({ pinnedResources: legacy, accountPinsImported: true });
         } else {
           setUiPrefs({ accountPinsImported: true });
