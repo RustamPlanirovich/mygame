@@ -7,8 +7,8 @@
  */
 import { useMemo } from 'react';
 import { X } from 'lucide-react';
-import { useGameStore, calculateCost, calculateCreditCost } from '../../../features/gameStore';
-import { dropBuilding } from '../../../features/placement';
+import { useGameStore, calculateCost, calculateCreditCost, movePriceAt } from '../../../features/gameStore';
+import { dropBuilding, movingFrom } from '../../../features/placement';
 import { useUiStore } from '../../../features/uiStore';
 import { getBuildingEmoji } from '../../../core/constants/buildingEmoji';
 import type { Building } from '../../../core/gameTypes';
@@ -26,8 +26,12 @@ import { PriceLine } from './BuildRow';
 export function HandBar({ building }: { building: Building }) {
   const resources = useGameStore((s) => s.resources);
   const credits = useGameStore((s) => s.currency.credits);
-  const cost = calculateCost(building);
-  const creditCost = calculateCreditCost(building);
+  // Переставляют стоящее здание — цена своя, и копия от неё не дорожает (bigplan 80).
+  const moving = useUiStore((s) => s.moving) !== null && movingFrom();
+  const quote = moving ? movePriceAt(useGameStore.getState(), moving) : null;
+  const { credits: moveCredits = D(0), ...moveCost } = quote?.price ?? {};
+  const cost = quote ? moveCost : calculateCost(building);
+  const creditCost = quote ? moveCredits : calculateCreditCost(building);
   const shortage = shortageOf(
     cost,
     creditCost,
@@ -63,7 +67,7 @@ export function HandBar({ building }: { building: Building }) {
       <div className="min-w-0 flex-1">
         {/* Без точки между ними: цена на узком экране уходит на вторую строку, и точка повисала в конце первой (bigplan 77). */}
         <p className="flex flex-wrap items-baseline gap-x-2 text-content-secondary">
-          <span className="text-sm font-semibold text-content-primary">{building.name}</span>
+          <span className="text-sm font-semibold text-content-primary">{quote ? `Переставить: ${building.name}` : building.name}</span>
           <PriceLine cost={cost} credits={creditCost} shortage={shortage} />
         </p>
         {noVein ? (
@@ -85,8 +89,8 @@ export function HandBar({ building }: { building: Building }) {
       </div>
       <button
         type="button"
-        aria-label="Убрать здание из руки"
-        title="Убрать из руки"
+        aria-label={quote ? 'Не переставлять' : 'Убрать здание из руки'}
+        title={quote ? 'Не переставлять: здание останется где стоит' : 'Убрать из руки'}
         onClick={() => dropBuilding()}
         className="icon-btn hud-touch h-9 w-9 shrink-0 md:h-8 md:w-8"
       >

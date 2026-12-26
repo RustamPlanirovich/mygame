@@ -47,7 +47,10 @@ const DISTANCE_PENALTY_PER_CELL = 0.15;
 const MIN_EFFICIENCY = 0.4;
 
 /**
- * Проверяет, находится ли точка в зоне покрытия логистической сети
+ * Проверяет, находится ли точка в зоне покрытия логистической сети: шаги по сотам, как у энергосети и на карте.
+ *
+ * Здесь дольше всех прожила сумма столбцов и строк (bigplan 80): карта красила зону сотами, а игра считала её ромбом,
+ * и завод в подсвеченной клетке наискосок от склада терял выпуск. Соты всегда не дальше суммы — из зоны никто не выпал.
  */
 export function isInLogisticsZone(
   sourceX: number,
@@ -56,9 +59,7 @@ export function isInLogisticsZone(
   targetY: number,
   radius: number
 ): boolean {
-  const dx = Math.abs(targetX - sourceX);
-  const dy = Math.abs(targetY - sourceY);
-  return dx + dy <= radius;
+  return hexDistance(sourceX, sourceY, targetX, targetY) <= radius;
 }
 
 /**

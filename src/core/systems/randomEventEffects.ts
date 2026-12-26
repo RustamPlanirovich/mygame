@@ -13,12 +13,14 @@ import { checkStorageRoom } from './storageRoom';
 import { addBoost } from './activeBoosts';
 import { formatRemaining } from './jobs';
 import { D } from '../math/format';
-import { resourceLabel } from '../i18n/label';
+import { platformTitle, resourceLabel } from '../i18n/label';
 import { plural } from '../i18n/plural';
 import { wholeNumber } from '../i18n/rewardLabel';
 import { pickFreeTechnology } from './freeTechnology';
 import { TECHNOLOGIES } from '../constants/technologies';
-import { EVENT_CONFIGS, EVENT_EFFECTS } from '../constants/randomEvents';
+import { chapterPrestigeOf, isSectionOpen } from '../constants/chapters';
+import { EVENT_CONFIGS, EVENT_EFFECTS, EVENT_GIFT_MINUTES } from '../constants/randomEvents';
+import { fleetRoster } from './fleetBattle';
 
 /**
  * Применить событие. `note` — что произошло на самом деле, если это видно только после применения:
@@ -183,8 +185,25 @@ function canGenerateEvent(eventType: import('../gameTypes').RandomEventType, sta
   }
 }
 
+/** Что база выпускает в секунду без действующих бустов: по этому растут подарки (EVENT_GIFT_MINUTES). */
+export interface EventIncome {
+  resources: Partial<Record<ResourceType, number>>;
+  research: number;
+}
+const NO_INCOME: EventIncome = { resources: {}, research: 0 };
+
+/** Подарок: выпавшее число или минуты выпуска — что больше. */
+const gift = (rolled: number, perSecond: number | undefined): Decimal =>
+  D(rolled).max(D(perSecond ?? 0).mul(EVENT_GIFT_MINUTES.get() * 60).floor());
+
+/** Платформа, у которой на посту стоит боевой корабль: груз он не отдаст. Корабль в доке — не на посту. */
+function guardedPlatform(state: GameState): string | null {
+  const { posts } = fleetRoster(state.fleet?.ships ?? []);
+  return state.galaxies.platforms.find((p) => (posts.get(p.id)?.dps ?? 0) > 0)?.name ?? null;
+}
+
 // Генератор случайных событий
-export function generateRandomEvent(state: GameState): RandomEvent | null {
+export function generateRandomEvent(state: GameState, income: EventIncome = NO_INCOME): RandomEvent | null {
   const now = Date.now();
   
   // Фильтруем события по условиям
@@ -211,15 +230,15 @@ export function generateRandomEvent(state: GameState): RandomEvent | null {
   const eventId = `event_${now}_${(eventIdCounter++).toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
   
   // Генерируем эффекты на основе типа события и текущего состояния
-  const effects = generateEventEffects(selectedConfig.type, state);
+  const effects = generateEventEffects(selectedConfig.type, state, income);
   
   // Генерируем описание
-  const description = formatEventDescription(selectedConfig, effects);
+  const description = formatEventDescription(selectedConfig, effects, state);
   
   return {
     id: eventId,
     type: selectedConfig.type,
-    title: selectedConfig.title,
+    title: effects?.repelledAt ? `${selectedConfig.title} отбит` : selectedConfig.title,
     description,
     icon: selectedConfig.icon,
     timestamp: now,
@@ -229,13 +248,14 @@ export function generateRandomEvent(state: GameState): RandomEvent | null {
 }
 
 // Генерация эффектов для события
-function generateEventEffects(eventType: import('../gameTypes').RandomEventType, state: GameState): RandomEvent['effects'] {
+function generateEventEffects(eventType: import('../gameTypes').RandomEventType, state: GameState, income: EventIncome): RandomEvent['effects'] {
+  const made = income.resources;
   const config = EVENT_EFFECTS[eventType] as any;
   
   switch (eventType) {
     case 'meteor_shower': {
-      const oreGain = D(Math.floor(Math.random() * (config.oreGain.max - config.oreGain.min + 1) + config.oreGain.min));
-      const carbonGain = D(Math.floor(Math.random() * (config.carbonGain.max - config.carbonGain.min + 1) + config.carbonGain.min));
+      const oreGain = gift(Math.floor(Math.random() * (config.oreGain.max - config.oreGain.min + 1) + config.oreGain.min), made.ore);
+      const carbonGain = gift(Math.floor(Math.random() * (config.carbonGain.max - config.carbonGain.min + 1) + config.carbonGain.min), made.carbon);
       return {
         resourceGain: {
           ore: oreGain,
@@ -247,7 +267,7 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
     case 'scientific_breakthrough': {
       const baseGain = Math.floor(Math.random() * (config.baserpGain.max - config.baserpGain.min + 1) + config.baserpGain.min);
       return {
-        researchPointsGain: D(baseGain),
+        researchPointsGain: gift(baseGain, income.research),
       };
     }
     
@@ -256,6 +276,8 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
       if (state.galaxies.platforms.length === 0) {
         return {};
       }
+      const repelledAt = guardedPlatform(state);
+      if (repelledAt !== null) return { repelledAt };
       /*
        * ВНИМАНИЕ: событие заявлено как «налёт на случайную платформу», но потери снимаются
        * с буфера БАЗЫ — resourceLoss применяется только к нему, адресации по платформе в
@@ -293,9 +315,9 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
         case 'resource_bonus':
           return {
             resourceGain: {
-              ore: D(100),
-              copper: D(80),
-              steel: D(60),
+              ore: gift(100, made.ore),
+              copper: gift(80, made.copper),
+              steel: gift(60, made.steel),
             },
           };
         case 'resource_loss':
@@ -315,7 +337,7 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
           };
         case 'rp_bonus':
           return {
-            researchPointsGain: D(200),
+            researchPointsGain: gift(200, income.research),
           };
         default:
           return {};
@@ -339,7 +361,7 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
     
     case 'power_surge': {
       // Скачок энергии — добавляем бонус энергии вместо множителя
-      const energyBonus = D(Math.floor(Math.random() * 500 + POWER_SURGE_MIN)); // 200-700 энергии
+      const energyBonus = gift(Math.floor(Math.random() * 500 + POWER_SURGE_MIN), made.energy); // от 200–700 энергии
       return { resourceGain: energyWithinRoom({ energy: energyBonus }, energyStock(state)) };
     }
     
@@ -360,7 +382,7 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
       for (let i = 0; i < randomCount && i < shuffled.length; i++) {
         const resType = shuffled[i] as ResourceType;
         const amount = Math.floor(Math.random() * (config.amountMultiplier.max - config.amountMultiplier.min + 1) + config.amountMultiplier.min);
-        resources[resType] = D(amount);
+        resources[resType] = gift(amount, made[resType]);
       }
       
       return {
@@ -414,8 +436,17 @@ const RESOURCE_NAMES_RU: Record<string, string> = {
   alloy: 'сплава',
 };
 
+/** Что с рейдом делать дальше. О кораблях — только тому, кому открыт «Флот»: закрытый раздел не обещаем. */
+const raidDefense = (state: GameState): string =>
+  isSectionOpen('fleet', chapterPrestigeOf(state), state.scenario)
+    ? 'Боевой корабль на посту у платформы отбил бы налёт.'
+    : 'Турели от таких налётов не защищают.';
+
 // Форматирование описания события
-function formatEventDescription(config: import('../constants/randomEvents').EventConfig, effects: RandomEvent['effects']): string {
+function formatEventDescription(config: import('../constants/randomEvents').EventConfig, effects: RandomEvent['effects'], state: GameState): string {
+  if (effects?.repelledAt) {
+    return `${platformTitle(effects.repelledAt)} под охраной: корабли на посту отбили налёт пиратов на груз. Потерь нет.`;
+  }
   // Чем кончилась аномалия, известно только по выпавшему эффекту: шаблон у неё один на все четыре.
   const outcome = effects?.resourceGain ? 'Получено: {resources}.'
     : effects?.resourceLoss ? 'Потеряно: {resourcesLost}.'
@@ -439,6 +470,7 @@ function formatEventDescription(config: import('../constants/randomEvents').Even
       .map(([type, amount]) => `${wholeNumber(amount)} ${RESOURCE_NAMES_RU[type] || resourceLabel(type)}`)
       .join(', ');
     description = description.replace('{resourcesLost}', resources || 'ничего');
+    if (description.includes('{defense}')) description = description.replace('{defense}', raidDefense(state));
   }
   
   if (effects?.researchPointsGain) {

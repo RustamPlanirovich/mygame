@@ -90,6 +90,20 @@ export const GUILD_KICK_BAN = defineNumber({
   step: 1,
 });
 
+/** bigplan 80: полчаса игры давали только место в таблице. Начисляет server/daily.js — в основную игру, раз в сутки. */
+export const DAILY_REWARD = defineNumber({
+  key: 'daily.reward_influence',
+  group: GROUP,
+  section: 'Карта дня',
+  label: 'Награда за первый забег суток',
+  hint: 'За место в таблице награды нет. 0 — забег ничего не приносит.',
+  unit: 'влияния',
+  default: 50,
+  min: 0,
+  max: 1_000_000,
+  step: 10,
+});
+
 /*
  * УСИЛЕНИЯ ЗА КАЗНУ ГИЛЬДИИ (docs/GUILD_TREASURY_PLAN.md). Покупку считает server/guild-boosts.js.
  * Имена здесь не нужны никому: числа приходят в игру с сервера уже посчитанными.

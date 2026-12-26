@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DAILY_RUN_MS, dailyDayText, dailyRunPhase, dailySlotName, dailySubmitText, isDailySlotName, pickMainSlot } from './daily';
+import { DAILY_RUN_MS, dailyDayText, dailyRewardText, dailyRunPhase, dailySlotName, dailySubmitText, isDailySlotName, pickMainSlot } from './daily';
 
 it('дата в разделе — словами и по Гринвичу, где бы ни сидел игрок (bigplan 77)', () => {
   const tz = process.env.TZ;
@@ -62,6 +62,20 @@ describe('что сказать, когда счёт отправлен', () => 
   it('принят — пик и место', () => {
     const said = dailySubmitText('2026-12-24', '1.20K', { ok: true, mine: { rank: 3 }, participants: 7 });
     expect(said).toEqual({ ok: true, text: 'Карта дня: 30 минут вышли, пик 1.20K ₡/с отправлен. Место 3 из 7.' });
+  });
+
+  it('первый забег суток — со словами о награде, повторный — без них (bigplan 80)', () => {
+    const text = (granted: number) => dailySubmitText('2026-12-24', '5', { ok: true, mine: { rank: 1 }, participants: 1, granted })!.text;
+    expect(text(50)).toMatch(/В основную игру отправлено 50 влияния\.$/);
+    expect(text(0)).not.toMatch(/влияни/);
+  });
+
+  it('строка о награде — по ответу сервера', () => {
+    expect(dailyRewardText(null)).toBeNull();
+    expect(dailyRewardText({})).toBeNull();
+    expect(dailyRewardText({ reward: 50, mine: null })).toMatch(/50 влияния в основную игру/);
+    expect(dailyRewardText({ reward: 50, mine: { rewarded: true } })).toMatch(/уже отправлена/);
+    expect(dailyRewardText({ reward: 0 })).toBe('Награды нет — только место в таблице.');
   });
 
   it('день закрыт или счёт не принят — тоже словами', () => {

@@ -85,3 +85,19 @@ export function clearTiles(grid: GridState, keys: readonly string[]): Partial<Gr
   }
   return patch as Partial<GridState>;
 }
+
+/** Перенести всё, что клетка помнит о здании, на другую (bigplan 80). Жила и её остаток, наоборот, остаются на месте. */
+export function moveTile(grid: GridState, from: string, to: string): Partial<GridState> {
+  const patch: Record<string, unknown> = {};
+  for (const name of TILE_MAPS) {
+    const map = grid[name] as Record<string, unknown> | undefined;
+    if (!map || !(from in map || to in map)) continue;
+    const { [from]: moved, [to]: _stale, ...rest } = map;
+    if (from in map) {
+      // Настройки помнят свою клетку и внутри себя.
+      rest[to] = name === 'tileSettings' ? { ...(moved as object), tileKey: to } : moved;
+    }
+    patch[name] = rest;
+  }
+  return patch as Partial<GridState>;
+}

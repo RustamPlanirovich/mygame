@@ -115,6 +115,22 @@ export interface HelpView {
   at: number;
 }
 
+export interface MovingBuilding {
+  buildingId: string;
+  x: number;
+  y: number;
+  /** Сетка, с которой его взяли: null — база. */
+  platformId: string | null;
+}
+
+/** Здание, которое вернётся в руку после генератора. `from` — оно не новое, а переезжает с этой клетки. */
+export interface HandReturn {
+  buildingId: string;
+  x: number;
+  y: number;
+  from?: { x: number; y: number };
+}
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -151,8 +167,11 @@ interface UiState {
   pendingPlacement: { x: number; y: number } | null;
   setPendingPlacement: (pos: { x: number; y: number } | null) => void;
   /** Здание, отложенное, пока игрок ставит ему генератор, и клетка, для которой его брали (bigplan 77). */
-  handReturn: { buildingId: string; x: number; y: number } | null;
-  setHandReturn: (handReturn: { buildingId: string; x: number; y: number } | null) => void;
+  handReturn: HandReturn | null;
+  setHandReturn: (handReturn: HandReturn | null) => void;
+  /** Здание в руке не новое, а снято с этой клетки: следующее нажатие его переставит (bigplan 80). */
+  moving: MovingBuilding | null;
+  setMoving: (moving: MovingBuilding | null) => void;
 
   /** Какая вкладка открыта внутри раздела «Рынок». */
   marketTab: MarketTabId;
@@ -416,6 +435,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   setPendingPlacement: (pendingPlacement) => set({ pendingPlacement }),
   handReturn: null,
   setHandReturn: (handReturn) => set((state) => (state.handReturn === handReturn ? state : { handReturn })),
+  moving: null,
+  setMoving: (moving) => set((state) => (state.moving === moving ? state : { moving })),
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),

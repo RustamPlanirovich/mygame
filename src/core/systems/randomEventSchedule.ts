@@ -94,6 +94,7 @@ const HARMFUL_EVENT_TYPES = new Set([
   'chain_reaction',
 ]);
 
-export function eventNotificationType(eventType: string): 'warning' | 'info' {
-  return HARMFUL_EVENT_TYPES.has(eventType) ? 'warning' : 'info';
+/** @param repelled рейд отбит кораблями: предупреждать не о чем */
+export function eventNotificationType(eventType: string, repelled = false): 'warning' | 'info' {
+  return HARMFUL_EVENT_TYPES.has(eventType) && !repelled ? 'warning' : 'info';
 }

@@ -1066,6 +1066,8 @@ export interface RandomEvent {
       damagePercent: number; // Процент урона (для будущей системы HP зданий)
       affectedBuildings?: string[]; // ID пострадавших зданий
     };
+    // Рейд отбил корабль на посту у этой платформы: потерь нет (bigplan 80)
+    repelledAt?: string;
     // Бонус к ресурсам
     resourceGain?: Partial<Record<ResourceType, Decimal>>;
     // Бонус к очкам исследований
@@ -1527,6 +1529,8 @@ export interface GameState {
   setHighlightedBuilding: (buildingId: string | null) => void;
   /** Причина отказа словами для игрока; null — поставлено (или ничего не выбрано). */
   placeSelectedBuildAt: (pos: GridCoord) => string | null;
+  /** Переставить здание на другую клетку той же сетки; строка — причина отказа (bigplan 80). */
+  moveBuilding: (from: GridCoord, to: GridCoord) => string | null;
   removeBuildingAt: (pos: GridCoord) => void;
   /**
    * Снести несколько зданий одним обновлением состояния (bigplan.md, пункты 10 и 28).

@@ -182,7 +182,7 @@ import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceRe
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { BROKER_KEEP_SHARE, baseBrokerMeter, createBrokerMeter, noteBrokerSales } from '../core/systems/broker';
 import { dueAfterAway } from '../core/systems/afterAway';
-import { ordinaryOutput } from '../core/systems/signalReward';
+import { grossOutput, ordinaryOutput } from '../core/systems/signalReward';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
 import { baseOutputValue, noteOutputValue } from '../core/systems/outputValue';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
@@ -222,8 +222,9 @@ import { dropExpiredEvents, eventNotificationType, nextEventDelay, recordEvents 
 import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
 import { bulkSettingsNotice, copySettings, hasWorkMode, modeOf, siblingsOf, spreadMode } from '../core/systems/bulkSettings';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
-import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
-import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
+import { countBuildings, countUnfinished, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
+import { activeGridOf, clearTiles, moveTile, patchActiveGrid } from '../core/systems/activeGrid';
+import { moveBlock, movePrice } from '../core/systems/moveBuilding';
 import { placementRefusal, shortageOf } from '../core/systems/placement';
 import { upgradeRefusal } from '../core/systems/upgradeUse';
 import {
@@ -246,6 +247,7 @@ import {
   parseGrantDeltas,
   selectAckableGrants,
   selectGrantsForSlot,
+  grantTitle,
 } from '../core/systems/adminGrant';
 import { computeOfflineMining, isWorthTelling } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
@@ -1243,9 +1245,51 @@ export function placementRefusalAt(state: GameState, pos: GridCoord, building: B
   });
 }
 
+/** Сколько стоит переставить здание с этой клетки активной сетки (moveBuilding.ts). null — на клетке пусто. */
+export function movePriceAt(state: GameState, pos: GridCoord): { building: Building; price: Price } | null {
+  const { grid } = activeGridOf(state);
+  const k = keyOf(pos);
+  const building = state.buildings.find((b) => b.id === grid.tiles[k]);
+  if (!building) return null;
+  const unfinished = countUnfinished(allTileJobsOf(state))[building.id] ?? 0;
+  return { building, price: movePrice(building, unfinished, demolitionCostOf, grid.tilePaidCredits?.[k]) };
+}
+
+/** Почему здание с `from` не переставить на `to`: те же правила клетки, что у постройки, но своя цена (bigplan 80). */
+export function moveRefusalAt(state: GameState, from: GridCoord, to: GridCoord): string | null {
+  const { kind, grid } = activeGridOf(state);
+  const quote = movePriceAt(state, from);
+  const blocked = moveBlock(grid, keyOf(from), quote?.building.name ?? '');
+  if (blocked || !quote) return blocked;
+  const { credits = D(0), ...cost } = quote.price;
+  return placementRefusal({
+    kind,
+    grid,
+    pos: to,
+    basePos: getBasePos(grid),
+    building: quote.building,
+    ...shortageOf(
+      cost,
+      credits,
+      (res) => ({ held: getBuf(state.grid.buffers, 'base', res), cap: state.resources[res]?.max ?? D(0) }),
+      state.currency.credits,
+    ),
+    // Здание уже стоит: чертёж и культуру спрашивали, когда его строили.
+    blueprintOwned: true,
+    cultureOpen: true,
+  });
+}
+
 /** Причина последнего отказа в постройке: повторные клики не должны засыпать экран уведомлениями. */
 let lastPlacementRefusal = { message: '', at: 0 };
 const PLACEMENT_REFUSAL_REPEAT_MS = 3_000;
+function sayRefusal(title: string, message: string): void {
+  const now = Date.now();
+  if (message === lastPlacementRefusal.message && now - lastPlacementRefusal.at <= PLACEMENT_REFUSAL_REPEAT_MS) return;
+  lastPlacementRefusal = { message, at: now };
+  playSfx('error');
+  useGameStore.getState().addNotification({ type: 'warning', title, message });
+}
 
 export const useGameStore = create<GameState>((set, get) => ({
   resources: syncResourcesFromBase(INITIAL_RESOURCES, DEFAULT_GRID.buffers),
@@ -1552,14 +1596,51 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (placedOk) playSfx('place');
 
     // Молчаливый отказ выглядел поломкой: клик есть, здания нет (аудит 12.2026, п. 145).
-    if (refusal) {
-      const now = Date.now();
-      if (refusal !== lastPlacementRefusal.message || now - lastPlacementRefusal.at > PLACEMENT_REFUSAL_REPEAT_MS) {
-        lastPlacementRefusal = { message: refusal, at: now };
-        playSfx('error');
-        get().addNotification({ type: 'warning', title: 'Построить нельзя', message: refusal });
-      }
-    }
+    if (refusal) sayRefusal('Построить нельзя', refusal);
+    return refusal;
+  },
+
+  /**
+   * Переставить здание вместе с уровнем, настройками и буфером (bigplan 80). Счётчики постройки не трогаем: здание то же
+   * самое, и «поставьте три плавильни» перестановкой одной не закрыть.
+   */
+  moveBuilding: (from, to) => {
+    let refusal: string | null = null;
+    let moved = false;
+
+    set((state) => {
+      const target = activeGridOf(state);
+      const { kind, grid } = target;
+      const [fromKey, toKey] = [keyOf(from), keyOf(to)];
+      refusal = moveRefusalAt(state, from, to);
+      const quote = movePriceAt(state, from);
+      const paid = refusal || !quote ? null : payFromBase(purseOf(state), quote.price);
+      if (!paid) return state;
+
+      const carry = (buffers: GridState['buffers']) => {
+        const { [fromKey]: row, [toKey]: _stale, ...rest } = buffers;
+        return row ? { ...rest, [toKey]: row } : rest;
+      };
+      const onBase = kind === 'base';
+      const patch: Partial<GridState> = {
+        ...moveTile(grid, fromKey, toKey),
+        selected: null,
+        ...(onBase ? {} : { buffers: carry(grid.buffers) }),
+      };
+      const patched = patchActiveGrid(state, target, patch, onBase ? carry(paid.buffers) : paid.buffers);
+      // «Правило уже срабатывало» помнится по клетке — на новой счёт начинается заново.
+      if (onBase) for (const key of [fromKey, toKey]) buildingRuleFiredCache.delete(key);
+
+      moved = true;
+      return {
+        ...patched,
+        resources: recomputeCaps(paid.resources, state.buildings, baseCapsMultiplier(state), { ...state, ...patched }.grid),
+        currency: { ...state.currency, credits: paid.credits },
+      };
+    });
+
+    if (moved) playSfx('place');
+    if (refusal) sayRefusal('Переставить нельзя', refusal);
     return refusal;
   },
 
@@ -5555,7 +5636,12 @@ export const useGameStore = create<GameState>((set, get) => ({
             : {}),
         };
         
-        const newEvent = generateRandomEvent(tempState);
+        // Подарок растёт с базой: по выпуску прошлого шага и без действующего буста, как у сигналов (bigplan 80).
+        const boosted = boostEffects(state.signalInterception.activeBoosts, now).production;
+        const newEvent = generateRandomEvent(tempState, {
+          resources: { ...grossOutput(state, boosted), energy: state.energyProduction.toNumber() / boosted },
+          research: baseOutputMeter.research / boosted,
+        });
         
         /*
          * Когда назначить следующее событие — в core/systems/randomEventSchedule.ts
@@ -5604,7 +5690,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           
           // Тон уведомления: список «вредных» событий объявлен в randomEventSchedule.
           newNotifications.push({
-            type: eventNotificationType(newEvent.type),
+            type: eventNotificationType(newEvent.type, newEvent.effects?.repelledAt !== undefined),
             title: newEvent.title,
             message: details,
           });
@@ -7200,9 +7286,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       const { grants: pending, done } = await fetchPendingGrants();
       // Начислено в сейв, пока игрока не было: оно уже в партии, но без слов запас вырос сам собой (bigplan 77).
       const seen = selectGrantsForSlot(done, getCurrentSlotId());
-      for (const { deltas, outcome, note } of seen) {
-        const message = grantMessage(describeGrant(parseGrantDeltas(deltas), outcome, resourceLabel), note);
-        if (message) get().addNotification({ type: 'success', title: 'Изменение от администратора', message });
+      for (const { deltas, outcome, note, source } of seen) {
+        const message = grantMessage(describeGrant(parseGrantDeltas(deltas), outcome, resourceLabel), note, source);
+        if (message) get().addNotification({ type: 'success', title: grantTitle(source), message });
       }
       if (seen.length > 0) void markGrantsSeen(seen.map((g) => g.grantId));
       if (pending.length === 0) return;
@@ -7231,16 +7317,20 @@ export const useGameStore = create<GameState>((set, get) => ({
           console.warn('[grant] выдача применена, но сейв не записан — подтверждение отложено');
         }
 
-        const summary = freshlyApplied
-          .map((g) => grantMessage(describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel), g.note))
-          .filter(Boolean)
-          .join(' ');
-        const lossy = freshlyApplied.some((g) => grantOutcomes.get(g.grantId)!.clamped.length > 0);
-        get().addNotification({
-          type: lossy ? 'warning' : 'success',
-          title: 'Изменение от администратора',
-          message: summary || 'Администратор проверил ваши запасы: менять было нечего.',
-        });
+        // Награда за карту дня — своим сообщением: рядом с выдачей администратора она стала бы его подарком.
+        for (const title of new Set(freshlyApplied.map((g) => grantTitle(g.source)))) {
+          const same = freshlyApplied.filter((g) => grantTitle(g.source) === title);
+          const summary = same
+            .map((g) => grantMessage(describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel), g.note, g.source))
+            .filter(Boolean)
+            .join(' ');
+          const lossy = same.some((g) => grantOutcomes.get(g.grantId)!.clamped.length > 0);
+          get().addNotification({
+            type: lossy ? 'warning' : 'success',
+            title,
+            message: summary || 'Администратор проверил ваши запасы: менять было нечего.',
+          });
+        }
       }
 
       // Подтверждаем ТОЛЬКО то, что доехало до сейва (включая применённое в прошлый заход,

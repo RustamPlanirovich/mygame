@@ -564,8 +564,9 @@ export const ACHIEVEMENTS: Achievement[] = [
       target: 1,
       customCheck: 'policies_activated',
     },
+    // 500 и 5 000 «Правителя» возвращали цену десяти недорогих политик вчетверо за две минуты (bigplan 80).
     reward: {
-      influence: new Decimal(500),
+      influence: new Decimal(100),
     },
   },
   {
@@ -580,7 +581,7 @@ export const ACHIEVEMENTS: Achievement[] = [
       customCheck: 'unique_policies_activated',
     },
     reward: {
-      influence: new Decimal(5000),
+      influence: new Decimal(1500),
     },
   },
   {

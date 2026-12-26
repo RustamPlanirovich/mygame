@@ -13,16 +13,26 @@ import { fieldPower, fieldProduction, type LiveProductionState } from './livePro
 import { activityPlan, solveActivity, stockLimits } from './productionActivity';
 import { isStorageFull } from './storageAlarm';
 
-/** Сколько ресурса прибавлялось бы в секунду, будь на складах место: выпуск минус расход. */
-function freeOutput(state: LiveProductionState): { now: Map<ResourceType, number>; free: Map<ResourceType, number> } {
+/** Сколько ресурса прибавлялось бы в секунду, будь на складах место: выпуск минус расход. `gross` — без вычета расхода. */
+function freeOutput(state: LiveProductionState): Record<'now' | 'free' | 'gross', Map<ResourceType, number>> {
   const plan = activityPlan(fieldProduction(state));
   const { full, empty } = stockLimits(plan, (r) => state.resources[r]);
   const { efficiency, powerOf } = fieldPower(state);
   const run = (limits: readonly boolean[]) => {
     const { made, eaten } = solveActivity(plan, { full: limits, empty, power: powerOf(efficiency) });
-    return new Map(plan.resources.map((r, i) => [r, Math.max(0, made[i] - eaten[i])]));
+    const rates = (of: (i: number) => number) => new Map(plan.resources.map((r, i) => [r, Math.max(0, of(i))]));
+    return { net: rates((i) => made[i] - eaten[i]), gross: rates((i) => made[i]) };
   };
-  return { now: run(full), free: run(full.map(() => false)) };
+  const roomy = run(full.map(() => false));
+  return { now: run(full).net, free: roomy.net, gross: roomy.gross };
+}
+
+/**
+ * Сколько база выпускает в секунду, без вычета того, что съедают её же заводы (bigplan 80): по нему растут подарки
+ * событий. Прирост склада для этого не годится — у базы, которая всю руду переплавляет, он ноль.
+ */
+export function grossOutput(state: LiveProductionState, boosted: number): Partial<Record<ResourceType, number>> {
+  return Object.fromEntries([...freeOutput(state).gross].map(([r, rate]) => [r, rate / boosted]));
 }
 
 /**

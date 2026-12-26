@@ -9,9 +9,18 @@
  * Доверие к клиенту такое же, как к сейву: счёт присылает игра. Сервер проверяет только
  * форму (число, не отрицательное, разумный потолок) и день (сегодня или вчера — забег,
  * начатый за полчаса до полуночи, досчитывается после неё).
+ *
+ * НАГРАДА (bigplan 80) — за первый зачтённый забег суток, не за место: за место платили бы тому, чей счёт прислан больше.
+ * Приходит она не в забег, а в основную игру, тем же ящиком, что выдачи администратора (player_grants): сейв основной
+ * игры сервер сам не правит — вкладка, где он открыт, перезаписала бы прибавку.
  */
 
+import { serverNumber } from './game-params.js';
 import { playerNameSql } from './player-names.js';
+import { realtimeHub } from './realtime.js';
+
+export const DAILY_REWARD = serverNumber('daily.reward_influence', { default: 50, min: 0, max: 1_000_000 });
+const SANDBOX_MAP_ID = 'map_creative';
 
 export const DAILY_MAP_ID = 'map_crash_site';
 export const DAILY_RUN_MINUTES = 30;
@@ -58,7 +67,66 @@ export async function initDailyTables(pool) {
       PRIMARY KEY (user_id, day)
     );
   `);
+  await pool.query(`ALTER TABLE daily_runs ADD COLUMN IF NOT EXISTS rewarded_at TIMESTAMPTZ;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_daily_runs_day_score ON daily_runs(day, score DESC);`);
+}
+
+/**
+ * Куда прислать награду: последняя сыгранная игра, кроме забегов дня и песочницы. То же правило ведёт кнопку «В основную
+ * игру» (pickMainSlot в core/constants/daily.ts). null — другой игры нет.
+ */
+async function mainSlotOf(client, userId) {
+  const { rows } = await client.query(
+    `SELECT s.id FROM game_slots s
+      WHERE s.user_id = $1 AND s.name !~ '^Карта дня \\d{4}-\\d{2}-\\d{2}$'
+        AND COALESCE((SELECT g.data->'maps'->>'currentMapId' FROM game_save g WHERE g.slot_id = s.id AND g.user_id = $1
+                       ORDER BY (g.save_type = 'auto') DESC, g.updated_at DESC, g.id DESC LIMIT 1), '') <> $2
+      ORDER BY s.last_played_at DESC NULLS LAST, s.updated_at DESC, s.id DESC LIMIT 1`,
+    [userId, SANDBOX_MAP_ID],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/**
+ * Записать счёт и, если это первый зачтённый забег суток, положить награду в ящик. Одной транзакцией: строка забега
+ * заперта до конца, и два запроса разом (повтор после обрыва связи) не платят дважды.
+ */
+async function submitScore(pool, { userId, day, score }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `INSERT INTO daily_runs (user_id, day, score)
+       VALUES ($1, $2::date, $3)
+       ON CONFLICT (user_id, day) DO UPDATE
+         SET score = GREATEST(daily_runs.score, EXCLUDED.score),
+             submitted_at = CASE WHEN EXCLUDED.score > daily_runs.score THEN NOW() ELSE daily_runs.submitted_at END
+       RETURNING score, rewarded_at`,
+      [userId, day, score],
+    );
+    const influence = DAILY_REWARD.get();
+    let grant = null;
+    // Забег без единого завода — не забег; игры, куда прислать, нет — награда дождётся следующей попытки.
+    if (influence > 0 && rows[0].rewarded_at === null && Number(rows[0].score) > 0) {
+      const slotId = await mainSlotOf(client, userId);
+      if (slotId !== null) {
+        const deltas = { 'currency.influence': String(influence) };
+        const inserted = await client.query(
+          `INSERT INTO player_grants (user_id, slot_id, deltas, note, source) VALUES ($1, $2, $3::jsonb, $4, 'daily') RETURNING id`,
+          [userId, slotId, JSON.stringify(deltas), `карта дня за ${day.split('-').reverse().join('.')}`],
+        );
+        await client.query('UPDATE daily_runs SET rewarded_at = NOW() WHERE user_id = $1 AND day = $2::date', [userId, day]);
+        grant = { grantId: String(inserted.rows[0].id), slotId, deltas, influence };
+      }
+    }
+    await client.query('COMMIT');
+    return grant;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 async function readBoard(pool, day, userId) {
@@ -74,7 +142,7 @@ async function readBoard(pool, day, userId) {
       [day, DAILY_TOP_LIMIT],
     ),
     pool.query(
-      `SELECT score,
+      `SELECT score, rewarded_at IS NOT NULL AS rewarded,
               (SELECT COUNT(*) + 1 FROM daily_runs x WHERE x.day = r.day AND x.score > r.score)::int AS rank
          FROM daily_runs r
         WHERE r.day = $1::date AND r.user_id = $2`,
@@ -90,7 +158,8 @@ async function readBoard(pool, day, userId) {
       score: Number(row.score),
       mine: row.user_id === userId,
     })),
-    mine: mine.rows[0] ? { score: Number(mine.rows[0].score), rank: mine.rows[0].rank } : null,
+    mine: mine.rows[0] ? { score: Number(mine.rows[0].score), rank: mine.rows[0].rank, rewarded: mine.rows[0].rewarded } : null,
+    reward: DAILY_REWARD.get(),
     participants: total.rows[0]?.n ?? 0,
   };
 }
@@ -122,16 +191,14 @@ export function createDailyRoutes(app, pool, authMiddleware) {
         res.status(400).json({ ok: false, error: 'BAD_SCORE' });
         return;
       }
-      await pool.query(
-        `INSERT INTO daily_runs (user_id, day, score)
-         VALUES ($1, $2::date, $3)
-         ON CONFLICT (user_id, day) DO UPDATE
-           SET score = GREATEST(daily_runs.score, EXCLUDED.score),
-               submitted_at = CASE WHEN EXCLUDED.score > daily_runs.score THEN NOW() ELSE daily_runs.submitted_at END`,
-        [req.userId, day, score],
-      );
+      const grant = await submitScore(pool, { userId: req.userId, day, score });
+      if (grant) {
+        // Основная игра может быть открыта в соседней вкладке — пусть заглянет в ящик сразу, а не при следующем входе.
+        const { influence: _, ...hint } = grant;
+        realtimeHub.sendToUser(req.userId, 'admin.grant.pending', hint);
+      }
       const board = await readBoard(pool, day, req.userId);
-      res.json({ ok: true, day, ...board });
+      res.json({ ok: true, day, ...board, granted: grant?.influence ?? 0 });
     } catch (e) {
       console.error('[daily] submit failed:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });

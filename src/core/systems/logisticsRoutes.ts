@@ -17,6 +17,7 @@
  */
 
 import type { Building, GridCoord, ResourceType } from '../gameTypes';
+import { hexDistance } from '../math/hexGeometry';
 
 /** Клетка потребителя → ресурс → клетки-источники, ближние первыми. */
 export type LogisticsRoutes = Record<string, Partial<Record<ResourceType, string[]>>>;
@@ -60,7 +61,7 @@ export function buildLogisticsRoutes({ tiles, buildings, resources, baseKey, bas
       if (res === 'energy') continue; // Энергию раздаёт сеть, а не перевозки.
       own[res as ResourceType] = (sources[res] ?? [])
         .filter((s) => s.key !== key) // Сам себя не снабжает
-        .map((s) => ({ key: s.key, dist: Math.abs(s.x - x) + Math.abs(s.y - y) }))
+        .map((s) => ({ key: s.key, dist: hexDistance(s.x, s.y, x, y) }))
         .sort((a, b) => a.dist - b.dist)
         .map((s) => s.key);
     }

@@ -612,6 +612,7 @@ export function FactoryGrid() {
   );
   // Клетка, которой ждут генератор: здание для неё отложено (bigplan 77).
   const handReturn = useUiStore((s) => s.handReturn);
+  const moving = useUiStore((s) => s.moving);
   // Массовое выделение (bigplan.md, пункты 10 и 28) — UI-состояние, не попадает в сейв.
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const selectTile = useGameStore((s) => s.selectTile);
@@ -3031,15 +3032,21 @@ export function FactoryGrid() {
     const armed = grid.selectedBuildId !== null && grid.selectedBuildId !== undefined;
     line(border, THEME_COLORS.cyberGreen, armed ? 2.5 : 1.5, armed ? 1 : 0.55);
 
+    const frame = ({ x, y }: { x: number; y: number }) => {
+      const { px, py } = cellCenter(x, y);
+      traceCell(g, px, py, 1);
+      g.stroke({ color: THEME_COLORS.cyberBlack, width: 5, alpha: 0.85 });
+      traceCell(g, px, py, 1);
+      g.stroke({ color: THEME_COLORS.cyberYellow, width: 2.5 });
+    };
+    // Какое из десяти одинаковых зданий переезжает (bigplan 80).
+    if (moving && armed && grid.selectedBuildId === moving.buildingId && onPlatform === (moving.platformId !== null)) frame(moving);
+
     // Генератор «сначала»: куда его поставить, чтобы ток дошёл до клетки, ради которой за ним пошли.
     if (!handReturn || onPlatform || handRadius <= 0) return;
     line(zoneBorder(cellsAround(handReturn.x, handReturn.y, handRadius), grid.width, grid.height), THEME_COLORS.cyberText, 3, 1);
-    const { px, py } = cellCenter(handReturn.x, handReturn.y);
-    traceCell(g, px, py, 1);
-    g.stroke({ color: THEME_COLORS.cyberBlack, width: 5, alpha: 0.85 });
-    traceCell(g, px, py, 1);
-    g.stroke({ color: THEME_COLORS.cyberYellow, width: 2.5 });
-  }, [border, grid.width, grid.height, grid.selectedBuildId, handRadius, handReturn, onPlatform]);
+    frame(handReturn);
+  }, [border, grid.width, grid.height, grid.selectedBuildId, handRadius, handReturn, moving, onPlatform]);
 
   /** Рамки выбранной клетки и массового выделения. */
   const drawSelection = useCallback(() => {
@@ -3190,6 +3197,7 @@ export function FactoryGrid() {
           multiplier={placementQuestion.check.multiplier}
           quality={placementQuestion.check.quality}
           buildingName={placementQuestion.building.name}
+          moving={placementQuestion.moving}
           onConfirm={confirmPlacement}
           onCancel={cancelPlacement}
           onTakeGenerator={

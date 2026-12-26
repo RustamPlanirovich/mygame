@@ -11,7 +11,9 @@ import {
   demolitionCostOf,
   demolitionOptionsOf,
   DOWNGRADE_REFUND_RATE,
+  movePriceAt,
 } from '../../../features/gameStore';
+import { takeToMove } from '../../../features/placement';
 import { askDestruction } from '../../../features/confirmStore';
 import { selectBuildings } from '../../../features/mapNavigation';
 import { ruinRefundText } from '../../../features/ruins';
@@ -42,6 +44,7 @@ import { hullOutputMultiplier } from '../../../core/systems/hullPenalty';
 import { baseEffectsOf } from '../../../core/systems/mapBonuses';
 import { baseOutputMeter } from '../../../core/systems/outputMeter';
 import { storageBuildingFor } from '../../../core/systems/priceWait';
+import { isMovable } from '../../../core/systems/moveBuilding';
 import { isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { scaleCounts } from '../../../core/systems/supportUpkeep';
 import { tileConditions } from '../../../core/systems/tileConditions';
@@ -164,6 +167,14 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     // Клетка остаётся выбранной: рядом откроется каталог для неё же — сносят чаще всего ради замены.
     selectTile(coord);
   };
+  const movable = isMovable(buildingId);
+  // Цена зависит только от числа копий и уплаченного за клетку — они и есть повод посчитать заново.
+  const paidCredits = useGameStore((s) => activeGridOf(s).grid.tilePaidCredits?.[tileKey]);
+  const movePriceText = useMemo(() => {
+    void paidCredits;
+    const { credits, ...cost } = movePriceAt(useGameStore.getState(), coord)?.price ?? {};
+    return movable && building.count > 0 ? formatRefund(cost, credits) : '';
+  }, [movable, building.count, coord, paidCredits]);
   /** Что вернёт разбор руины. Долю бросает кубик при нажатии, поэтому сумма — от и до (bigplan 73). */
   const ruinRefund = useMemo(() => (isRuined ? ruinRefundText([tileKey]) : null), [isRuined, tileKey]);
 
@@ -553,10 +564,20 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
                 Понизить до ур. {level - 1}
               </button>
             )}
+            {movable && (
+              <button type="button" className="btn hud-touch" disabled={Boolean(activeJob)} onClick={() => takeToMove(coord)}>
+                Переставить
+              </button>
+            )}
             <button type="button" className="btn btn-danger hud-touch ml-auto" onClick={() => void demolish()}>
               Снести
             </button>
           </div>
+          {movable && !activeJob && (
+            <p className="mt-1.5 text-[12px] leading-snug text-content-muted">
+              Перестановка: {movePriceText ? `${movePriceText}, уровень и настройки останутся` : 'бесплатно'}.
+            </p>
+          )}
           {downgradeBack && (
             <p className="mt-1.5 text-[12px] leading-snug text-content-muted">
               {activeJob ? 'Понизить можно, когда закончится работа. ' : ''}

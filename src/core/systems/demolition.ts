@@ -90,7 +90,7 @@ export function investedMultiplier(level: number): number {
 }
 
 /** Сколько копий каждого здания ещё строится — на всех сетках сразу: счётчик каталога у них общий. */
-function countUnfinished(allTileJobs: ReadonlyArray<TileJobs | undefined>): Record<string, number> {
+export function countUnfinished(allTileJobs: ReadonlyArray<TileJobs | undefined>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const jobs of allTileJobs) {
     for (const job of Object.values(jobs ?? {})) {

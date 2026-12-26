@@ -52,15 +52,24 @@ export function dailyRunPhase(
   return { phase: leftMs > 0 ? 'running' : 'sending', leftMs };
 }
 
+/** Строка о награде в разделе. Старый сервер о ней молчит — молчим и мы. */
+export function dailyRewardText(reply: { reward?: number; mine?: { rewarded?: boolean } | null } | null): string | null {
+  if (reply?.reward === undefined) return null;
+  if (reply.mine?.rewarded) return 'Награда за сегодня уже отправлена в основную игру. За место в таблице ничего не дают.';
+  if (reply.reward <= 0) return 'Награды нет — только место в таблице.';
+  return `Первый забег за сутки приносит ${reply.reward} влияния в основную игру. За место в таблице ничего не дают.`;
+}
+
 /** Что сказать игроку, когда сервер ответил на счёт. null — повторим сами, говорить рано. */
 export function dailySubmitText(
   day: string,
   score: string,
-  reply: { ok: boolean; error?: string; mine?: { rank: number } | null; participants?: number },
+  reply: { ok: boolean; error?: string; mine?: { rank: number } | null; participants?: number; granted?: number },
 ): { ok: boolean; text: string } | null {
   if (reply.ok) {
     const place = reply.mine ? ` Место ${reply.mine.rank} из ${reply.participants ?? reply.mine.rank}.` : '';
-    return { ok: true, text: `Карта дня: ${DAILY_RUN_MINUTES} минут вышли, пик ${score} ₡/с отправлен.${place}` };
+    const reward = reply.granted ? ` В основную игру отправлено ${reply.granted} влияния.` : '';
+    return { ok: true, text: `Карта дня: ${DAILY_RUN_MINUTES} минут вышли, пик ${score} ₡/с отправлен.${place}${reward}` };
   }
   if (reply.error === 'DAY_CLOSED') {
     return { ok: false, text: `Карта дня за ${dailyDateText(day)} уже закрыта — этот забег в таблицу не попал.` };

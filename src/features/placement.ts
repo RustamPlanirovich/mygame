@@ -4,6 +4,9 @@
  * Клик по карте спрашивал «вне энергосети, работать не будет — всё равно?», а клик по строке каталога при
  * выбранной клетке ставил молча. После «Отмены» клетка оставалась выбранной, и следующий щелчок по
  * каталогу строил на ней же — ровно то, от чего игрок отказался.
+ *
+ * Перестановка (bigplan 80) идёт той же дорогой: здание в руке, те же вопросы о клетке, — только ставят не новое, а
+ * снятое с поля (`uiStore.moving`), и платят долю цены.
  */
 import { checkBuildingPlacement, warnAboutVein } from '../utils/placementCheck';
 import type { DepositType, GameState, GridCoord } from '../core/gameTypes';
@@ -13,10 +16,28 @@ import { currentScenarioStep, isStepAnswered, type ScenarioStep } from '../core/
 import { hexDistance } from '../core/math/hexGeometry';
 import { activeGridOf } from '../core/systems/activeGrid';
 import { requiredDepositForBuilding } from '../core/systems/deposits';
+import { plural } from '../core/i18n/plural';
+import { cutOffByMove, moveBlock } from '../core/systems/moveBuilding';
 import { veinUnder } from '../core/systems/placement';
 import { isPanelFullscreen } from '../hooks/usePanelFullscreen';
-import { placementRefusalAt, useGameStore } from './gameStore';
+import { moveRefusalAt, placementRefusalAt, useGameStore } from './gameStore';
 import { useUiStore, type PanelSectionId } from './uiStore';
+
+/**
+ * Клетка, с которой переставляют здание в руке; null — ставят новое. Сверяем с рукой и полем: снести его могли и тем
+ * временем, и тогда «переставить» значило бы построить даром.
+ */
+export function movingFrom(): GridCoord | null {
+  const { moving } = useUiStore.getState();
+  if (!moving) return null;
+  const state = useGameStore.getState();
+  const { grid } = activeGridOf(state);
+  const same =
+    grid.selectedBuildId === moving.buildingId &&
+    grid.tiles[`${moving.x},${moving.y}`] === moving.buildingId &&
+    (state.galaxies.activePlatformId ?? null) === moving.platformId;
+  return same ? { x: moving.x, y: moving.y } : null;
+}
 
 /** Предупреждения для здания «в руке» на клетке активной сетки; null — ставить нечего. */
 export function placementCheckAt(pos: GridCoord) {
@@ -24,9 +45,21 @@ export function placementCheckAt(pos: GridCoord) {
   const { kind, grid } = activeGridOf(state);
   const building = state.buildings.find((b) => b.id === grid.selectedBuildId);
   if (!building) return null;
+  const from = movingFrom();
+  // Переезжающее самому себе не сосед и не источник тока.
+  const { [from ? `${from.x},${from.y}` : '']: _moved, ...others } = grid.tiles;
   // На платформе энергопокрытие не проверяем: там своя сеть.
-  const check = checkBuildingPlacement(pos.x, pos.y, building, state.buildings, grid.tiles, kind === 'platform');
-  return { building, check: warnAboutVein(check, building.name, veinUnder(grid, pos, building.id)) };
+  const check = checkBuildingPlacement(pos.x, pos.y, building, state.buildings, from ? others : grid.tiles, kind === 'platform');
+  const cutOff = from && kind === 'base' ? cutOffByMove(grid, state.buildings, from, pos) : 0;
+  if (cutOff > 0) {
+    if (!check.warnings.some((w) => w.level !== 'info')) check.quality = 'cutoff';
+    check.warnings.push({
+      level: 'warning',
+      icon: '🔌',
+      message: `${plural(cutOff, 'Без энергии останется', 'Без энергии останутся', 'Без энергии останется')} ${cutOff} ${plural(cutOff, 'здание', 'здания', 'зданий')}: сейчас ток ${plural(cutOff, 'ему', 'им', 'им')} даёт только эта станция.`,
+    });
+  }
+  return { building, moving: from !== null, check: warnAboutVein(check, building.name, veinUnder(grid, pos, building.id)) };
 }
 
 /** Текущий шаг цели, если он ещё не выполнен: по нему видно, что закрыла его именно эта постройка. */
@@ -43,6 +76,14 @@ function openStep(state: GameState): ScenarioStep | null {
  */
 function place(pos: GridCoord): void {
   const before = useGameStore.getState();
+  const from = movingFrom();
+  if (from) {
+    if (before.moveBuilding(from, pos) !== null) return;
+    dropBuilding();
+    // Где оно теперь: рука пуста, а глаз ещё на прежнем месте.
+    useUiStore.getState().showTile({ ...pos, building: true });
+    return;
+  }
   const step = openStep(before);
   const { kind, grid } = activeGridOf(before);
   const building = before.buildings.find((b) => b.id === grid.selectedBuildId);
@@ -50,7 +91,8 @@ function place(pos: GridCoord): void {
 
   const { handReturn } = useUiStore.getState();
   if (handReturn && kind === 'base' && hexDistance(pos.x, pos.y, handReturn.x, handReturn.y) <= (building.powerGridRadius ?? 0)) {
-    takeBuilding(handReturn.buildingId);
+    if (handReturn.from) takeToMove(handReturn.from);
+    else takeBuilding(handReturn.buildingId);
     useUiStore.getState().showTile({ x: handReturn.x, y: handReturn.y });
     return;
   }
@@ -66,10 +108,11 @@ function place(pos: GridCoord): void {
 export function requestPlacement(pos: GridCoord): void {
   const store = useGameStore.getState();
   const found = placementCheckAt(pos);
+  const from = movingFrom();
   const mustAsk =
     found !== null &&
     found.check.warnings.some((w) => w.level !== 'info') &&
-    placementRefusalAt(store, pos, found.building) === null;
+    (from ? moveRefusalAt(store, from, pos) : placementRefusalAt(store, pos, found.building)) === null;
   if (mustAsk) useUiStore.getState().setPendingPlacement({ ...pos });
   else place(pos);
 }
@@ -91,11 +134,31 @@ export function takeBuilding(buildingId: string): void {
   // «Рядом с «…»» относится к одной ссылке, а не к каждому генератору после неё.
   if (useUiStore.getState().mapHint?.beside) useUiStore.setState({ mapHint: null });
   useUiStore.getState().setHandReturn(null);
+  useUiStore.getState().setMoving(null);
   store.selectBuild(buildingId);
   store.setHighlightedBuilding(buildingId);
   // Клетку отпускаем и до постройки: откажи стор — выбранная, она ждала бы нажатия, чтобы построить на ней же.
   store.selectTile(null);
   if (isPanelFullscreen()) useUiStore.getState().close();
+}
+
+/** «Переставить» из карточки здания: оно в руке, но стоит и работает, пока игрок не нажмёт новую клетку (bigplan 80). */
+export function takeToMove(from: GridCoord): void {
+  const state = useGameStore.getState();
+  const { grid } = activeGridOf(state);
+  const key = `${from.x},${from.y}`;
+  const building = state.buildings.find((b) => b.id === grid.tiles[key]);
+  const blocked = moveBlock(grid, key, building?.name ?? '');
+  if (blocked || !building) {
+    if (blocked) state.addNotification({ type: 'warning', title: 'Переставить нельзя', message: blocked });
+    return;
+  }
+  takeBuilding(building.id);
+  // Стор мог не дать здание в руку: на чужой сетке такому не место.
+  if (activeGridOf(useGameStore.getState()).grid.selectedBuildId !== building.id) return;
+  useUiStore.getState().setMoving({ buildingId: building.id, ...from, platformId: state.galaxies.activePlatformId ?? null });
+  // Карточка описывала клетку, которую отпустили: на её месте встал бы список зданий.
+  if (useUiStore.getState().section === 'inspector') useUiStore.getState().close();
 }
 
 /**
@@ -105,9 +168,12 @@ export function takeBuilding(buildingId: string): void {
 export function takeGeneratorFirst(): void {
   const { pendingPlacement } = useUiStore.getState();
   const waiting = activeGridOf(useGameStore.getState()).grid.selectedBuildId;
+  const from = movingFrom();
   cancelPlacement();
   takeBuilding('generator_mk1');
-  if (pendingPlacement && waiting) useUiStore.getState().setHandReturn({ ...pendingPlacement, buildingId: waiting });
+  if (pendingPlacement && waiting) {
+    useUiStore.getState().setHandReturn({ ...pendingPlacement, buildingId: waiting, ...(from ? { from } : {}) });
+  }
 }
 
 /** «Поставить» из каталога: на клетку, которую игрок уже выбрал. Здание остаётся в руке. */
@@ -132,6 +198,7 @@ export function dropBuilding(): boolean {
   }
   if (!activeGridOf(store).grid.selectedBuildId) return false;
   useUiStore.getState().setHandReturn(null);
+  useUiStore.getState().setMoving(null);
   store.selectBuild(null);
   store.setHighlightedBuilding(null);
   return true;

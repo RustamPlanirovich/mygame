@@ -88,7 +88,7 @@ export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
     minInterval: 15 * 60 * 1000, // 15 минут
     title: '🏴‍☠️ Пиратский рейд',
     // Не «атаковали базу»: рейд идёт мимо обороны, и рядом с «Выдержит без потерь» выглядел ошибкой прогноза (bigplan 77).
-    descriptionTemplate: 'Пираты перехватили груз на пути к базе: {resourcesLost}. Турели и корабли от таких налётов не защищают.',
+    descriptionTemplate: 'Пираты перехватили груз на пути к базе: {resourcesLost}. {defense}',
     icon: '🏴‍☠️',
     soundEffect: 'alarm',
   },
@@ -188,6 +188,23 @@ for (const config of Object.values(EVENT_CONFIGS)) {
   });
 }
 
+/**
+ * Подарок не меньше стольких минут выпуска базы (bigplan 80). Он был одним и тем же — 30–300 единиц — и у новичка, и у
+ * развитой базы, а потери считаются долей запаса: рейд уносил тысячи руды, а тайник возвращал сотню.
+ */
+export const EVENT_GIFT_MINUTES = balanceNumber({
+  key: 'events.gift_minutes',
+  group: 'События',
+  section: 'Подарки',
+  label: 'Подарок события — не меньше стольких минут выпуска базы',
+  hint: 'Ресурсы, энергия и очки исследований. 0 — подарки одинаковы у любой базы',
+  unit: 'мин',
+  default: 2,
+  min: 0,
+  max: 120,
+  step: 0.5,
+});
+
 // Эффекты событий по типам
 export const EVENT_EFFECTS = {
   // Метеоритный дождь: урон + ресурсы
@@ -247,7 +264,7 @@ export const EVENT_EFFECTS = {
   // Тайник с ресурсами
   resource_cache: {
     resourceTypes: ['ore', 'copper', 'steel', 'titanium', 'carbon', 'uranium'],
-    amountMultiplier: { min: 50, max: 300 }, // От базового производства
+    amountMultiplier: { min: 50, max: 300 }, // Штук; у развитой базы — больше, см. EVENT_GIFT_MINUTES
   },
   
   // Солнечная вспышка: потеря ресурсов

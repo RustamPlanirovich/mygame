@@ -108,8 +108,15 @@ export function selectAckableGrants<T extends { grantId: string }>(
 }
 
 /** Причина стоит первой: «Изменение от администратора» без неё читалось как сбой (bigplan 77). */
-export const grantMessage = (summary: string, note: string | null | undefined): string =>
-  [note && `Причина: ${note}${/[.!?…]$/.test(note) ? '' : '.'}`, summary].filter(Boolean).join(' ');
+export const grantMessage = (summary: string, note: string | null | undefined, source?: string | null): string =>
+  [note && source !== 'daily' && `Причина: ${note}${/[.!?…]$/.test(note) ? '' : '.'}`, summary].filter(Boolean).join(' ');
+
+/**
+ * Как назвать начисление (bigplan 80): тем же ящиком приходит и награда за карту дня, и «Изменение от администратора»
+ * над ней выглядело бы чужой рукой в партии.
+ */
+export const grantTitle = (source: string | null | undefined): string =>
+  source === 'daily' ? 'Награда за карту дня' : 'Изменение от администратора';
 
 /** Есть ли что применять. */
 export function isEmptyGrant(parsed: ParsedGrant): boolean {

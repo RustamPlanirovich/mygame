@@ -31,8 +31,13 @@ export interface DailyResponse {
   mapId?: string;
   minutes?: number;
   top?: DailyTopEntry[];
-  mine?: { score: number; rank: number } | null;
+  /** rewarded — награда за эти сутки уже отправлена. */
+  mine?: { score: number; rank: number; rewarded?: boolean } | null;
   participants?: number;
+  /** Сколько влияния даёт первый зачтённый забег суток. */
+  reward?: number;
+  /** Сколько отправлено в основную игру сейчас; 0 — не первый забег. */
+  granted?: number;
 }
 
 export async function getDaily(): Promise<DailyResponse> {

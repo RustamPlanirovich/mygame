@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import {
   describeGrant,
+  grantMessage,
+  grantTitle,
   isEmptyGrant,
   measureGrant,
   parseGrantDeltas,
@@ -136,6 +138,13 @@ describe('describeGrant', () => {
 
   it('на пустой выдаче даёт пустую строку', () => {
     expect(describeFor({}, {})).toBe('');
+  });
+
+  it('награда за карту дня не названа изменением от администратора (bigplan 80)', () => {
+    expect(grantTitle('daily')).toBe('Награда за карту дня');
+    expect(grantMessage('Начислено.', 'карта дня за 26.12.2026', 'daily')).toBe('Начислено.');
+    for (const source of [null, undefined, 'admin']) expect(grantTitle(source)).toBe('Изменение от администратора');
+    expect(grantMessage('Начислено.', 'сбой 25 декабря')).toBe('Причина: сбой 25 декабря. Начислено.');
   });
 });
 

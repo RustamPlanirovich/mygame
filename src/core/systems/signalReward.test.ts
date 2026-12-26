@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from '../../features/gameStore';
 import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
-import { boostIsWasted, ordinaryOutput } from './signalReward';
+import { boostIsWasted, grossOutput, ordinaryOutput } from './signalReward';
 
 const S = () => useGameStore.getState();
 const set = (patch: (s: GameState) => Partial<GameState>) => useGameStore.setState(patch(S()));
@@ -61,5 +61,26 @@ describe('«Склады полны: почти ничего не прибави
   it('пустая база — не «склады полны»', () => {
     S().resetGame();
     expect(boostIsWasted(S())).toBe(false);
+  });
+});
+
+describe('весь выпуск базы (bigplan 80)', () => {
+  it('полный склад его не обнуляет, буст — вычитается', () => {
+    mine(1000, 1000);
+    const full = grossOutput(S(), 1).ore!;
+    expect(full).toBeGreaterThan(0.1);
+    expect(grossOutput(S(), 4).ore!).toBeCloseTo(full / 4, 9);
+  });
+
+  it('съеденное своими заводами — тоже выпуск: прирост склада был бы меньше', () => {
+    mine(500, 1e6);
+    const alone = grossOutput(S(), 1).ore!;
+    set((s) => ({
+      grid: { ...s.grid, tiles: { ...s.grid.tiles, '10,11': 'steel_smelter_mk1' }, buffers: { base: { ...s.grid.buffers.base, energy: '500', carbon: '500' } } },
+      buildings: s.buildings.map((b) => (b.id === 'steel_smelter_mk1' ? { ...b, count: 1 } : b)),
+    }));
+    for (let i = 0; i < 20; i++) S().tick(0.1);
+    expect(grossOutput(S(), 1).steel!).toBeGreaterThan(0);
+    expect(grossOutput(S(), 1).ore!).toBeCloseTo(alone, 1);
   });
 });

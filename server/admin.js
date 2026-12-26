@@ -378,10 +378,12 @@ export async function initAdminTables(pool) {
   /*
    * note — причина, которую администратор написал игроку. announced = FALSE — начислено прямо в сейв, пока игрока не было:
    * партия при входе уже другая, и сказать об этом некому, кроме этой строки (bigplan 77).
+   * source — кто начислил, если не администратор: 'daily' — награда за карту дня (daily.js, bigplan 80).
    */
   await pool.query(`
     ALTER TABLE player_grants ADD COLUMN IF NOT EXISTS note TEXT;
     ALTER TABLE player_grants ADD COLUMN IF NOT EXISTS announced BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE player_grants ADD COLUMN IF NOT EXISTS source TEXT;
   `);
 
   await pool.query(`
@@ -2113,7 +2115,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/grants/pending', authMiddleware, route(async (req, res) => {
     const result = await pool.query(
-      `SELECT id, slot_id, deltas, note, created_at, applied_at IS NOT NULL AS done, applied_report
+      `SELECT id, slot_id, deltas, note, source, created_at, applied_at IS NOT NULL AS done, applied_report
          FROM player_grants
         WHERE user_id = $1 AND (applied_at IS NULL OR NOT announced)
         ORDER BY id ASC
@@ -2125,6 +2127,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       slotId: r.slot_id,
       deltas: r.deltas,
       note: r.note,
+      source: r.source,
       createdAt: new Date(r.created_at).getTime(),
     });
     res.json({

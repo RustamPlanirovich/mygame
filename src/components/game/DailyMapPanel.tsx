@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatCountdown, formatNumber } from '../../core/math/format';
-import { DAILY_RUN_MINUTES, dailyDateText, dailyDayText, dailyRunPhase, dailySlotName, pickMainSlot } from '../../core/constants/daily';
+import { DAILY_RUN_MINUTES, dailyDateText, dailyDayText, dailyRewardText, dailyRunPhase, dailySlotName, pickMainSlot } from '../../core/constants/daily';
 import { getDaily, setDailyHandoff, type DailyResponse } from '../../utils/dailyApi';
 import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settingsApi';
 import { roughTime } from '../../core/i18n/roughTime';
@@ -58,6 +58,7 @@ export function DailyMapPanel() {
 
   // Забег — по самой партии: часы и пик видны и без ответа сервера.
   const { phase, leftMs } = dailyRunPhase(daily, now);
+  const rewardText = dailyRewardText(info);
   // Забег прошлого дня: сегодняшняя карта уже другая.
   const isToday = daily.day !== null && (info?.day === undefined || info.day === daily.day);
 
@@ -155,7 +156,7 @@ export function DailyMapPanel() {
           Это отдельная игра: основная не тронута.
         </p>
         {/* Раздел стоит в «Заданиях и наградах», и награду в нём искали (bigplan 77). */}
-        <p>Награды нет — только место в таблице.</p>
+        {rewardText && <p>{rewardText}</p>}
       </div>
 
       {error && <div className="text-xs text-cyber-red">{error}</div>}

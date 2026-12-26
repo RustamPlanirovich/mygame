@@ -31,6 +31,8 @@ interface ProximityWarningModalProps {
   onCancel: () => void;
   /** Взять в руку генератор — когда беда в сети и его можно поставить; нет — кнопки нет. */
   onTakeGenerator?: () => void;
+  /** Здание не новое, а переезжает: согласие называется иначе. */
+  moving?: boolean;
 }
 
 const TITLE: Record<string, string> = {
@@ -40,6 +42,7 @@ const TITLE: Record<string, string> = {
   warning: 'Место не из лучших',
   unpowered: 'Здесь работать не будет',
   vein: 'Здесь жила',
+  cutoff: 'Погаснут соседние здания',
   critical: 'Здесь строить нельзя',
 };
 
@@ -57,6 +60,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
   onConfirm,
   onCancel,
   onTakeGenerator,
+  moving = false,
 }) => {
   const forbidden = warnings.some((w) => w.level === 'critical');
   const percent = Math.round((multiplier - 1) * 100);
@@ -89,7 +93,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
                 : undefined
             }
           >
-            {forbidden ? 'Построить нельзя' : 'Построить всё равно'}
+            {moving ? (forbidden ? 'Переставить нельзя' : 'Переставить всё равно') : forbidden ? 'Построить нельзя' : 'Построить всё равно'}
           </button>
         </div>
       }

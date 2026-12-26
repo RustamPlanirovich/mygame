@@ -25,6 +25,8 @@ export interface PendingGrant {
   deltas: Record<string, string>;
   /** Что администратор написал игроку. */
   note?: string | null;
+  /** Кто начислил, если не администратор: 'daily' — награда за карту дня. */
+  source?: string | null;
   createdAt: number;
 }
 
